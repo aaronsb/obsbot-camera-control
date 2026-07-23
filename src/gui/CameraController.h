@@ -99,6 +99,7 @@ public:
 
     // State
     CameraState getCurrentState();
+    CameraState pollCurrentState(bool includeImageControls);
     bool hasTiny2Capabilities() const;
     // True for models that track with a motorised gimbal (Tiny and Tail
     // families). Meet-family cameras frame by digital zoom and crop instead.
@@ -230,11 +231,11 @@ private:
     void tryV4l2Fallback();
     void connectV4l2(const std::string &devicePath);
     void refreshV4l2ControlRanges();
-    void updateV4l2State();
+    void updateV4l2State(bool includeImageControls = true);
 
     // Helper
     bool executeCommand(const QString &description, std::function<int32_t()> command);
-    void updateState();
+    void updateState(bool includeImageControls = true);
     void saveCurrentStateToConfig();  // Update config with current camera state
     void refreshControlRanges();
     void resetControlRanges();

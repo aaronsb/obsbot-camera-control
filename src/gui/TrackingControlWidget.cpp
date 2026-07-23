@@ -597,7 +597,7 @@ void TrackingControlWidget::updatePTZControlsState()
     m_zoomSlider->setEnabled(zoomUsable);
     m_zoomLabel->setEnabled(zoomUsable);
 
-    // Focus follows its own Auto checkbox, independent of tracking.
+    m_originalTinyContainer->setEnabled(tracking);
 }
 
 void TrackingControlWidget::flushPendingCommands()

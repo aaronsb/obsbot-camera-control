@@ -101,6 +101,7 @@ public:
     // families). Meet-family cameras frame by digital zoom and crop instead.
     bool hasGimbal() const;
     bool hasOriginalTinyCapabilities() const { return isOriginalTinyFamily(); }
+    bool hasTiny4kCapabilities() const { return isTiny4k(); }
 
     // Tracking controls
     bool enableAutoFraming(bool enabled);
@@ -201,6 +202,7 @@ private:
     void startSdkGraceThenFallback();
     void closeSdk();
     bool isOriginalTinyFamily() const;
+    bool isTiny4k() const;
     void tryV4l2Fallback();
     void connectV4l2(const std::string &devicePath);
     void refreshV4l2ControlRanges();

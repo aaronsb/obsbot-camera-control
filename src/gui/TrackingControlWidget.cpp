@@ -159,7 +159,39 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     zoomGroupLayout->addLayout(fovLayout);
     layout->addWidget(zoomGroupBox);
 
-    // Manual pan/tilt/focus controls (disabled when auto-framing is enabled)
+    // Focus remains available while auto-framing is enabled.
+    QGroupBox *focusGroupBox = new QGroupBox("Focus", this);
+    focusGroupBox->setFlat(true);
+    QVBoxLayout *focusGroupLayout = new QVBoxLayout(focusGroupBox);
+    focusGroupLayout->setContentsMargins(16, 16, 16, 16);
+    focusGroupLayout->setSpacing(8);
+
+    m_faceFocusCheckBox = new QCheckBox("Face-based Auto Focus", this);
+    m_faceFocusCheckBox->setToolTip("Optimize focus for faces");
+    connect(m_faceFocusCheckBox, &QCheckBox::toggled,
+            this, &TrackingControlWidget::onFaceFocusToggled);
+    focusGroupLayout->addWidget(m_faceFocusCheckBox);
+
+    QHBoxLayout *focusLayout = new QHBoxLayout();
+    m_focusSlider = new QSlider(Qt::Horizontal, this);
+    m_focusSlider->setMinimum(0);
+    m_focusSlider->setMaximum(100);
+    m_focusSlider->setValue(50);
+    connect(m_focusSlider, &QSlider::valueChanged,
+            this, &TrackingControlWidget::onFocusChanged);
+    focusLayout->addWidget(m_focusSlider, 1);
+    m_focusLabel = new QLabel("50", this);
+    m_focusLabel->setMinimumWidth(40);
+    focusLayout->addWidget(m_focusLabel);
+    m_autoFocusCheckBox = new QCheckBox(tr("Auto"), this);
+    m_autoFocusCheckBox->setChecked(true);
+    connect(m_autoFocusCheckBox, &QCheckBox::toggled, this, &TrackingControlWidget::onAutoFocusToggled);
+    focusLayout->addWidget(m_autoFocusCheckBox);
+    m_focusSlider->setEnabled(false);
+    focusGroupLayout->addLayout(focusLayout);
+    layout->addWidget(focusGroupBox);
+
+    // Manual pan/tilt controls (disabled when auto-framing is enabled)
     m_ptzContainer = new QWidget(this);
     QVBoxLayout *ptzContainerLayout = new QVBoxLayout(m_ptzContainer);
     ptzContainerLayout->setContentsMargins(0, 0, 0, 0);
@@ -175,30 +207,9 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     QHBoxLayout *columnsLayout = new QHBoxLayout();
     columnsLayout->setSpacing(16);
 
-    // Left column: sliders and checkboxes
+    // Left column: manual-control options
     QVBoxLayout *leftColumn = new QVBoxLayout();
     leftColumn->addStretch();
-
-    // Focus slider
-    QHBoxLayout *focusLayout = new QHBoxLayout();
-    QLabel *focusLabel = new QLabel("Focus:", this);
-    focusLabel->setFixedWidth(40);
-    focusLayout->addWidget(focusLabel);
-    m_focusSlider = new QSlider(Qt::Horizontal, this);
-    m_focusSlider->setMinimum(0);
-    m_focusSlider->setMaximum(100);
-    m_focusSlider->setValue(50);
-    connect(m_focusSlider, &QSlider::valueChanged, this, &TrackingControlWidget::onFocusChanged);
-    focusLayout->addWidget(m_focusSlider);
-    m_focusLabel = new QLabel("50", this);
-    m_focusLabel->setMinimumWidth(40);
-    focusLayout->addWidget(m_focusLabel);
-    m_autoFocusCheckBox = new QCheckBox(tr("Auto"), this);
-    m_autoFocusCheckBox->setChecked(true);
-    connect(m_autoFocusCheckBox, &QCheckBox::toggled, this, &TrackingControlWidget::onAutoFocusToggled);
-    focusLayout->addWidget(m_autoFocusCheckBox);
-    m_focusSlider->setEnabled(false);
-    leftColumn->addLayout(focusLayout);
 
     // Invert controls checkbox
     m_invertControlsCheckBox = new QCheckBox(tr("Invert controls"), this);
@@ -253,6 +264,13 @@ void TrackingControlWidget::setAutoZoomEnabled(bool enabled)
 {
     QSignalBlocker blocker(m_autoZoomCheckBox);
     m_autoZoomCheckBox->setChecked(enabled);
+}
+
+void TrackingControlWidget::setFaceFocusEnabled(bool enabled)
+{
+    QSignalBlocker blocker(m_faceFocusCheckBox);
+    m_faceFocusCheckBox->setChecked(enabled);
+    m_focusSlider->setEnabled(!enabled);
 }
 
 void TrackingControlWidget::setTrackSpeed(int speedMode)
@@ -371,6 +389,11 @@ void TrackingControlWidget::updateFromState(const CameraController::CameraState 
         }
     }
 
+    if (!commandInFlight && !isSettling
+            && m_faceFocusCheckBox->isChecked() != state.faceFocusEnabled) {
+        QSignalBlocker blocker(m_faceFocusCheckBox);
+        m_faceFocusCheckBox->setChecked(state.faceFocusEnabled);
+    }
     // Sync auto focus checkbox; the slider only applies in manual focus.
     // Wait out the hold after a user change so a late status read can't undo
     // it. The controller echoes the requested mode at once, so a matching
@@ -628,6 +651,13 @@ void TrackingControlWidget::onAutoFocusToggled(bool checked)
     // Pass the slider position either way so it is kept for manual mode
     m_controller->setFocusAbsolute(m_focusSlider->value(), checked);
     m_autoFocusHold.setRemainingTime(5000);
+    m_commandTimer->start(1000);
+}
+
+void TrackingControlWidget::onFaceFocusToggled(bool checked)
+{
+    m_userInitiated = true;
+    m_controller->setFaceFocus(checked);
     m_commandTimer->start(1000);
 }
 

@@ -789,6 +789,19 @@ void CameraController::updateState()
         qDebug() << "CameraController: unexpected zoom_ratio" << status.tiny.zoom_ratio
                  << "— keeping previous zoom" << m_currentState.zoom;
     }
+
+    // Read the real gimbal position: auto-framing, the remote or another app may
+    // have moved it since our last setPanTilt().
+    // ponytail: inverse of cameraSetPanTiltAbsolute measured on a Tiny 2 Lite
+    // (yaw = 130 deg per unit, pitch = -90 deg per unit); other gimbal models unverified.
+    constexpr double kYawDegPerUnit = 130.0;
+    constexpr double kPitchDegPerUnit = -90.0;
+    float xyz[3];  // roll, pitch, yaw in degrees
+    if (hasGimbal() && m_device->gimbalGetAttitudeInfoR(xyz) == 0) {
+        m_currentState.pan = qBound(-1.0, xyz[2] / kYawDegPerUnit, 1.0);
+        m_currentState.tilt = qBound(-1.0, xyz[1] / kPitchDegPerUnit, 1.0);
+    }
+
     m_currentState.hdrEnabled = status.tiny.hdr;
     m_currentState.faceAEEnabled = status.tiny.face_ae;
     m_currentState.faceFocusEnabled = status.tiny.face_auto_focus;

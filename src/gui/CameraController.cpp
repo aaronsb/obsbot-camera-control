@@ -122,6 +122,10 @@ void CameraController::connectSdkDevice(const std::shared_ptr<Device> &dev)
     m_cameraInfo.version = QString::fromStdString(m_device->devVersion());
     m_cameraInfo.productType = m_device->productType();
     m_cameraInfo.connected = true;
+    // The Tiny SE reports zoom on a different scale in the SDK status and
+    // ignores SDK white balance changes, so use its V4L2 controls for those.
+    m_tinySeV4l2 = (m_cameraInfo.productType == ObsbotProdTinySE)
+        && m_v4l2.open(m_device->videoDevPath());
     refreshControlRanges();
     emit cameraConnected(m_cameraInfo);
     updateState();
@@ -283,6 +287,10 @@ void CameraController::disconnectFromCamera()
             m_v4l2.close();
             m_v4l2Only = false;
         } else {
+            if (m_tinySeV4l2) {
+                m_v4l2.close();
+                m_tinySeV4l2 = false;
+            }
             m_device.reset();
         }
         m_connected = false;
@@ -379,6 +387,18 @@ bool CameraController::setAiMode(int mode, int subMode)
     bool success = executeCommand("Set AI Mode", [this, workMode, subMode]() {
         return m_device->cameraSetAiModeU(workMode, subMode);
     });
+
+    // The SDK documents cameraSetAiModeU for tiny2 only. On the Tiny SE the
+    // camera accepts AiWorkModeNone but keeps tracking, so also use the
+    // generic AI switches the SDK lists for disabling smart tracking.
+    if (m_cameraInfo.productType == ObsbotProdTinySE) {
+        const bool aiOn = (workMode != Device::AiWorkModeNone);
+        int32_t enRet = m_device->aiSetEnabledR(aiOn);
+        int32_t selRet = m_device->aiSetTargetSelectR(aiOn);
+        qDebug() << "CameraController: Tiny SE aiSetEnabledR(" << aiOn << ") ->" << enRet
+                 << ", aiSetTargetSelectR(" << aiOn << ") ->" << selRet;
+        m_tinySeAiDisabled = !aiOn;
+    }
 
     if (success) {
         m_currentState.aiMode = mode;
@@ -651,7 +671,7 @@ bool CameraController::setWhiteBalance(int mode)
 {
     if (!m_connected) return false;
 
-    if (m_v4l2Only) {
+    if (useV4l2WhiteBalance()) {
         if (mode == static_cast<int>(Device::DevWhiteBalanceAuto)) {
             m_v4l2.setWhiteBalanceAuto(true);
             m_currentState.whiteBalance = mode;
@@ -740,7 +760,7 @@ bool CameraController::setWhiteBalanceManual(int kelvin)
 {
     if (!m_connected) return false;
 
-    if (m_v4l2Only) {
+    if (useV4l2WhiteBalance()) {
         int clamped = clampToRange(kelvin, m_whiteBalanceKelvinRange, 2000, 10000);
         m_v4l2.setWhiteBalanceAuto(false);
         bool success = m_v4l2.setWhiteBalanceTemperature(clamped);
@@ -781,7 +801,20 @@ void CameraController::updateState()
 
     m_currentState.aiMode = status.tiny.ai_mode;
     m_currentState.aiSubMode = status.tiny.ai_sub_mode;
+    // The Tiny SE still reports its previous AI mode after AI is turned off,
+    // so trust what we last set instead of re-ticking tracking in the UI.
+    if (m_tinySeAiDisabled && m_cameraInfo.productType == ObsbotProdTinySE) {
+        m_currentState.aiMode = Device::AiWorkModeNone;
+    }
     m_currentState.zoomRatio = status.tiny.zoom_ratio;
+    const auto tinySeZoomRange = m_tinySeV4l2 ? m_v4l2.getZoomRange() : V4l2Backend::ControlRange{};
+    const int tinySeZoom = (tinySeZoomRange.valid && tinySeZoomRange.max > 0) ? m_v4l2.getZoomAbsolute() : -1;
+    if (tinySeZoom >= 0) {
+        // Tiny SE: V4L2 zoom_absolute 0..max maps to 1.0x..2.0x, the same
+        // mapping setZoom() uses in V4L2-only mode.
+        m_currentState.zoom = 1.0 + static_cast<double>(tinySeZoom) / tinySeZoomRange.max;
+        m_currentState.zoomRatio = static_cast<int>(m_currentState.zoom * 100);
+    } else
     // Derive zoom float from zoom_ratio (100 = 1.0x, 200 = 2.0x)
     if (status.tiny.zoom_ratio >= 100 && status.tiny.zoom_ratio <= 200) {
         m_currentState.zoom = status.tiny.zoom_ratio / 100.0;
@@ -819,7 +852,20 @@ void CameraController::updateState()
     if (m_device->cameraGetImageSaturationR(saturation) == 0) {
         m_currentState.saturation = clampToRange(saturation, m_saturationRange, 0, 255);
     }
-    if (m_device->cameraGetWhiteBalanceR(wbType, wbParam) == 0) {
+    if (useV4l2WhiteBalance()) {
+        // Tiny SE: white balance is set through V4L2, so read it back there.
+        // Keep the preset the user picked while auto WB is off.
+        const int autoMode = static_cast<int>(Device::DevWhiteBalanceAuto);
+        if (m_v4l2.getWhiteBalanceAuto()) {
+            m_currentState.whiteBalance = autoMode;
+        } else if (m_currentState.whiteBalance == autoMode) {
+            m_currentState.whiteBalance = static_cast<int>(Device::DevWhiteBalanceManual);
+        }
+        const int kelvin = m_v4l2.getWhiteBalanceTemperature();
+        if (kelvin > 0) {
+            m_currentState.whiteBalanceKelvin = kelvin;
+        }
+    } else if (m_device->cameraGetWhiteBalanceR(wbType, wbParam) == 0) {
         m_currentState.whiteBalance = static_cast<int>(wbType);
         if (wbType == Device::DevWhiteBalanceManual) {
             m_currentState.whiteBalanceKelvin = clampToRange(wbParam, m_whiteBalanceKelvinRange, 2000, 10000);
@@ -1147,6 +1193,12 @@ bool CameraController::applyManualWhiteBalance(int kelvin, int displayMode)
     }
 
     return success;
+}
+
+bool CameraController::useV4l2WhiteBalance() const
+{
+    return m_v4l2Only
+        || (m_tinySeV4l2 && m_cameraInfo.productType == ObsbotProdTinySE);
 }
 
 bool CameraController::isWhiteBalanceTypeSupported(int mode) const

@@ -156,6 +156,8 @@ private:
     bool m_connected;
     QString m_selectedDevicePath;
     bool m_v4l2Only = false;
+    // Tiny SE keeps reporting its last AI mode after AI is switched off
+    bool m_tinySeAiDisabled = false;
     V4l2Backend m_v4l2;
     QTimer *m_v4l2ScanTimer = nullptr;
     QTimer *m_sdkGraceTimer = nullptr;  // Waits for async SDK detection before V4L2 fallback

@@ -380,6 +380,18 @@ bool CameraController::setAiMode(int mode, int subMode)
         return m_device->cameraSetAiModeU(workMode, subMode);
     });
 
+    // The SDK documents cameraSetAiModeU for tiny2 only. On the Tiny SE the
+    // camera accepts AiWorkModeNone but keeps tracking, so also use the
+    // generic AI switches the SDK lists for disabling smart tracking.
+    if (m_cameraInfo.productType == ObsbotProdTinySE) {
+        const bool aiOn = (workMode != Device::AiWorkModeNone);
+        int32_t enRet = m_device->aiSetEnabledR(aiOn);
+        int32_t selRet = m_device->aiSetTargetSelectR(aiOn);
+        qDebug() << "CameraController: Tiny SE aiSetEnabledR(" << aiOn << ") ->" << enRet
+                 << ", aiSetTargetSelectR(" << aiOn << ") ->" << selRet;
+        m_tinySeAiDisabled = !aiOn;
+    }
+
     if (success) {
         m_currentState.aiMode = mode;
         m_currentState.aiSubMode = subMode;
@@ -781,6 +793,11 @@ void CameraController::updateState()
 
     m_currentState.aiMode = status.tiny.ai_mode;
     m_currentState.aiSubMode = status.tiny.ai_sub_mode;
+    // The Tiny SE still reports its previous AI mode after AI is turned off,
+    // so trust what we last set instead of re-ticking tracking in the UI.
+    if (m_tinySeAiDisabled && m_cameraInfo.productType == ObsbotProdTinySE) {
+        m_currentState.aiMode = Device::AiWorkModeNone;
+    }
     m_currentState.zoomRatio = status.tiny.zoom_ratio;
     // Derive zoom float from zoom_ratio (100 = 1.0x, 200 = 2.0x)
     if (status.tiny.zoom_ratio >= 100 && status.tiny.zoom_ratio <= 200) {

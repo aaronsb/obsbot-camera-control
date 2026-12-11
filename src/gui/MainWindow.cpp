@@ -254,9 +254,6 @@ void MainWindow::setupUI()
     previewHeader->setContentsMargins(0, 0, 0, 0);
     previewHeader->setSpacing(8);
 
-    QLabel *previewTitle = new QLabel(tr("Live Preview"), m_previewCard);
-    previewTitle->setObjectName("previewTitle");
-    previewHeader->addWidget(previewTitle);
     previewHeader->addStretch();
 
     m_snapshotButton = new QPushButton(tr("Snapshot"), m_previewCard);
@@ -291,9 +288,7 @@ void MainWindow::setupUI()
     // Move the preview widget's control row into the header for compact layout
     QWidget *controlRow = m_previewWidget->findChild<QWidget*>("controlRow");
     if (controlRow) {
-        // Insert after the title and spacing, before the stretch
-        previewHeader->insertWidget(2, controlRow);
-        previewHeader->insertSpacing(2, 16);
+        previewHeader->insertWidget(0, controlRow);
     }
 
     m_previewStack->addWidget(m_previewWidget);
@@ -310,7 +305,6 @@ void MainWindow::setupUI()
     m_controlCard = new QFrame(m_splitter);
     m_controlCard->setObjectName("controlCard");
     m_controlCard->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    m_controlCard->setMinimumWidth(340);
 
     QVBoxLayout *controlLayout = new QVBoxLayout(m_controlCard);
     controlLayout->setContentsMargins(0, 0, 0, 0);
@@ -338,7 +332,7 @@ void MainWindow::setupUI()
     m_statusChip->setFixedSize(12, 12);
     statusMainLayout->addWidget(m_statusChip, 0, Qt::AlignVCenter);
 
-    m_deviceInfoLabel = new QLabel(tr("Connecting to camera..."), m_statusBanner);
+    m_deviceInfoLabel = new QLabel(tr("Connecting…"), m_statusBanner);
     m_deviceInfoLabel->setObjectName("deviceInfoLabel");
     m_deviceInfoLabel->setWordWrap(true);
     statusMainLayout->addWidget(m_deviceInfoLabel, 1);
@@ -360,7 +354,7 @@ void MainWindow::setupUI()
     m_reconnectButton->setObjectName("secondaryAction");
     connect(m_reconnectButton, &QPushButton::clicked, this, [this]() {
         m_controller->disconnectFromCamera();
-        m_deviceInfoLabel->setText(tr("Connecting to camera..."));
+        m_deviceInfoLabel->setText(tr("Connecting…"));
         m_statusLabel->setText(tr("Status: Connecting..."));
         updateStatusBanner(false);
         // Let Qt paint the connecting state before SDK discovery starts. If
@@ -432,11 +426,15 @@ void MainWindow::setupUI()
     m_tabWidget = new QTabWidget(scrollContent);
     m_tabWidget->setObjectName("controlTabs");
     m_tabWidget->setDocumentMode(true);
+    m_tabWidget->setUsesScrollButtons(false);
     auto addScrollableTab = [this](QWidget *content, const QString &label) {
         auto *area = new QScrollArea(m_tabWidget);
         area->setWidgetResizable(true);
         area->setFrameShape(QFrame::NoFrame);
-        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        // Reserve room for a vertical scrollbar even on short pages. Leave
+        // horizontal scrolling available if the content grows after setup.
+        area->setMinimumWidth(content->minimumSizeHint().width()
+                              + area->style()->pixelMetric(QStyle::PM_ScrollBarExtent));
         area->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         area->setWidget(content);
         return m_tabWidget->addTab(area, label);
@@ -613,7 +611,9 @@ void MainWindow::setupUI()
 
     m_previewCardMinWidth = m_previewCard->minimumWidth();
     m_previewCardMaxWidth = m_previewCard->maximumWidth();
-    m_dockedMinWidth = sizeHint().width();
+    // The splitter must respect the entire tab bar and the widest page.
+    m_controlCard->setMinimumWidth(m_controlCard->minimumSizeHint().width());
+    m_dockedMinWidth = minimumSizeHint().width();
     // Minimum 720×480: preview + controls + margins/splitter
     const int minWindowWidth = 720;
     const int minWindowHeight = 480;
@@ -724,10 +724,6 @@ void MainWindow::applyModernStyle()
             color: %11;
             font-weight: 600;
         }
-        QLabel#previewTitle {
-            font-size: 16px;
-            font-weight: 600;
-        }
         QLabel#previewPlaceholder {
             color: %12;
             border: 1px dashed %13;
@@ -812,11 +808,12 @@ void MainWindow::detachPreviewToWindow()
     m_previewCard->setMaximumWidth(0);
     m_previewCard->hide();
     QList<int> sizes;
-    sizes << 0 << m_controlCard->sizeHint().width();
+    const int controlWidth = std::max(m_controlCard->minimumWidth(), m_controlCard->sizeHint().width());
+    sizes << 0 << controlWidth;
     m_splitter->setSizes(sizes);
 
     const int margins = m_mainLayout->contentsMargins().left() + m_mainLayout->contentsMargins().right();
-    const int targetWidth = margins + m_controlCard->sizeHint().width() + m_splitter->handleWidth();
+    const int targetWidth = margins + controlWidth + m_splitter->handleWidth();
     setMinimumWidth(targetWidth);
     setMaximumWidth(targetWidth);
     resize(targetWidth, height());
@@ -937,6 +934,9 @@ void MainWindow::updatePreviewControls()
 
 void MainWindow::updateStatusBanner(bool connected)
 {
+    m_settingsWidget->moreGroup()->setEnabled(connected && m_controller->hasTiny4kCapabilities());
+    m_ptzWidget->positionPresetsGroup()->setEnabled(connected);
+    m_ptzWidget->imagePresetsGroup()->setEnabled(connected);
     m_statusBanner->setProperty("state", connected ? "connected" : "disconnected");
     m_statusBanner->style()->unpolish(m_statusBanner);
     m_statusBanner->style()->polish(m_statusBanner);
@@ -1125,13 +1125,6 @@ void MainWindow::onCameraDisconnected()
 
 void MainWindow::onStateChanged(const CameraController::CameraState &state)
 {
-    // Re-sync mode-dependent visibility: the connection can upgrade from
-    // the V4L2 fallback to a full SDK session after onCameraConnected ran,
-    // and a snapshot taken there would hide these controls forever.
-    bool v4l2Mode = m_controller->isV4l2Only();
-    m_trackingWidget->setV4l2Mode(v4l2Mode);
-    m_settingsWidget->setV4l2Mode(v4l2Mode);
-
     // Update all widgets with new state
     m_trackingWidget->updateFromState(state);
     m_settingsWidget->updateFromState(state);
@@ -1298,9 +1291,9 @@ void MainWindow::loadConfiguration()
     m_settingsWidget->setContrast(settings.contrast);
     m_settingsWidget->setSaturationAuto(settings.saturationAuto);
     m_settingsWidget->setSaturation(settings.saturation);
-    m_settingsWidget->setHue(settings.hue);
-    m_settingsWidget->setSharpness(settings.sharpness);
-    m_settingsWidget->setAntiFlicker(settings.antiFlicker);
+    if (settings.hue) m_settingsWidget->setHue(*settings.hue);
+    if (settings.sharpness) m_settingsWidget->setSharpness(*settings.sharpness);
+    if (settings.antiFlicker) m_settingsWidget->setAntiFlicker(*settings.antiFlicker);
     m_settingsWidget->setWhiteBalance(settings.whiteBalance);
     m_previewWidget->setPreferredFormatId(QString::fromStdString(settings.previewFormat));
 

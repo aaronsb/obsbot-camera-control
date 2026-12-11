@@ -193,13 +193,10 @@ private:
     QGroupBox *m_whiteBalanceGroupBox;
     QGroupBox *m_imageGroupBox;
     QWidget *m_tiny4kDeviceGroup;
-    QSlider *m_uvcExposureSlider;
     QSlider *m_gainSlider;
     QSlider *m_backlightSlider;
-    QWidget *m_uvcExposureRow;
     QWidget *m_gainRow;
     QWidget *m_backlightRow;
-    bool m_uvcExposureRangeApplied = false;
     bool m_gainRangeApplied = false;
     bool m_backlightRangeApplied = false;
 };

@@ -639,12 +639,14 @@ bool CameraController::setFOV(int fovMode)
     });
     if (success) {
         m_currentState.fovMode = fovMode;
-        static constexpr double presetZoom[] = {1.00, 1.05, 1.15};
-        m_currentState.zoom = presetZoom[fovMode];
-        m_currentState.zoomRatio = qRound(m_currentState.zoom * 100.0);
-        // Tiny/Tiny 4K can briefly report the previous zoom after changing
-        // FOV. Preserve the intended preset until the camera has caught up.
-        m_zoomPollingPause.start();
+        if (isOriginalTinyFamily()) {
+            static constexpr double presetZoom[] = {1.00, 1.05, 1.15};
+            m_currentState.zoom = presetZoom[fovMode];
+            m_currentState.zoomRatio = qRound(m_currentState.zoom * 100.0);
+            // Tiny/Tiny 4K can briefly report the previous zoom after changing
+            // FOV. Preserve the intended preset until the camera has caught up.
+            m_zoomPollingPause.start();
+        }
         emit stateChanged(m_currentState);
     }
     return success;
@@ -740,6 +742,8 @@ bool CameraController::setTrackingStyle(int style)
 bool CameraController::setExposure(int shutterTime, bool automatic)
 {
     if (!m_connected || m_v4l2Only) return false;
+    // Tiny 4K firmware 1.2.6.2 cannot restore its boot exposure mode
+    // after a manual or shutter-priority write without a USB power cycle.
     if (isTiny4k()) return false;
     int clamped = clampToRange(shutterTime, m_exposureRange, 9, 42);
 
@@ -764,6 +768,9 @@ bool CameraController::setAntiFlicker(int frequency)
     });
     if (success) {
         m_currentState.antiFlicker = clamped;
+        auto settings = m_config.getSettings();
+        settings.antiFlicker = clamped;
+        m_config.setSettings(settings);
         emit stateChanged(m_currentState);
     }
     return success;
@@ -888,30 +895,6 @@ bool CameraController::setGimbalSpeed(double pitch, double pan)
     });
 }
 
-bool CameraController::setTiny4kExposure(int value)
-{
-    if (!m_connected || !isTiny4k()) return false;
-    V4l2Backend backend;
-    if (!backend.open(m_device->videoDevPath())) return false;
-    int clamped = clampToRange(value, m_uvcExposureRange, 1, 2500);
-    bool success = backend.setAutoExposure(false) && backend.setExposureAbsolute(clamped);
-    if (success) m_currentState.uvcExposure = clamped;
-    return success;
-}
-
-bool CameraController::setTiny4kAutoExposure(bool automatic)
-{
-    if (!m_connected || !isTiny4k()) return false;
-    V4l2Backend backend;
-    if (!backend.open(m_device->videoDevPath())) return false;
-    bool success = backend.setAutoExposure(automatic);
-    if (success) {
-        m_currentState.exposureAuto = automatic;
-        emit stateChanged(m_currentState);
-    }
-    return success;
-}
-
 bool CameraController::setTiny4kGain(int value)
 {
     if (!m_connected || !isTiny4k()) return false;
@@ -1006,6 +989,9 @@ bool CameraController::setHue(int value)
     });
     if (success) {
         m_currentState.hue = clamped;
+        auto settings = m_config.getSettings();
+        settings.hue = clamped;
+        m_config.setSettings(settings);
         emit stateChanged(m_currentState);
     }
     return success;
@@ -1020,6 +1006,9 @@ bool CameraController::setSharpness(int value)
     });
     if (success) {
         m_currentState.sharpness = clamped;
+        auto settings = m_config.getSettings();
+        settings.sharpness = clamped;
+        m_config.setSettings(settings);
         emit stateChanged(m_currentState);
     }
     return success;
@@ -1163,7 +1152,7 @@ void CameraController::updateState(bool includeImageControls)
     // regardless of the actual zoom. Its status field reliably reports a
     // 0..100 offset from 1.0x instead.
     const bool zoomPollingPaused =
-        m_zoomPollingPause.isValid() && m_zoomPollingPause.elapsed() < 2000;
+        isOriginalTinyFamily() && m_zoomPollingPause.isValid() && m_zoomPollingPause.elapsed() < 2000;
     if (!zoomPollingPaused) {
         if (isOriginalTinyFamily() && status.tiny.zoom_ratio <= 100) {
             m_currentState.zoom = 1.0
@@ -1230,10 +1219,7 @@ void CameraController::updateState(bool includeImageControls)
     if (isTiny4k()) {
         V4l2Backend backend;
         if (backend.open(m_device->videoDevPath())) {
-            m_currentState.exposureAuto = backend.getAutoExposure();
-            int value = backend.getExposureAbsolute();
-            if (value >= 0) m_currentState.uvcExposure = value;
-            value = backend.getGain();
+            int value = backend.getGain();
             if (value >= 0) m_currentState.gain = value;
             value = backend.getBacklightCompensation();
             if (value >= 0) m_currentState.backlightCompensation = value;
@@ -1285,6 +1271,14 @@ bool CameraController::saveConfig()
     return m_config.save();
 }
 
+void CameraController::applyImageOverrides()
+{
+    const auto settings = m_config.getSettings();
+    if (settings.hue) setHue(*settings.hue);
+    if (settings.sharpness) setSharpness(*settings.sharpness);
+    if (settings.antiFlicker) setAntiFlicker(*settings.antiFlicker);
+}
+
 void CameraController::applyConfigToCamera()
 {
     if (!m_connected) return;
@@ -1323,9 +1317,7 @@ void CameraController::applyConfigToCamera()
     setBrightness(settings.brightness);
     setContrast(settings.contrast);
     setSaturation(settings.saturation);
-    setHue(settings.hue);
-    setSharpness(settings.sharpness);
-    setAntiFlicker(settings.antiFlicker);
+    applyImageOverrides();
     if (settings.whiteBalance == static_cast<int>(Device::DevWhiteBalanceManual)) {
         setWhiteBalanceManual(settings.whiteBalanceKelvin);
     } else {
@@ -1352,20 +1344,7 @@ void CameraController::applyCurrentStateToCamera(const CameraState &uiState)
     beginSettling(3500);
 
     // Apply the current UI state to camera (respects user changes)
-    const bool framingOn = enableAutoFraming(uiState.autoFramingEnabled)
-                           && uiState.autoFramingEnabled;
-
-    // Focus is not part of the UI state, so restore it from config. Turning
-    // auto-framing on already switched to auto focus; in V4L2 mode or when
-    // that failed, nothing did.
-    if (!framingOn) {
-        int focus = m_config.getSettings().focus;
-        if (focus >= 0) {
-            setFocusAbsolute(focus, false);
-        } else {
-            setFocusAbsolute(m_currentState.manualFocusValue, true);
-        }
-    }
+    enableAutoFraming(uiState.autoFramingEnabled);
     if (isTiny2Family()) {
         setAiMode(uiState.aiMode, uiState.aiSubMode);
         setAutoZoom(uiState.autoZoomEnabled);
@@ -1387,9 +1366,7 @@ void CameraController::applyCurrentStateToCamera(const CameraState &uiState)
     setBrightness(uiState.brightness);
     setContrast(uiState.contrast);
     setSaturation(uiState.saturation);
-    setHue(uiState.hue);
-    setSharpness(uiState.sharpness);
-    setAntiFlicker(uiState.antiFlicker);
+    applyImageOverrides();
     if (uiState.whiteBalance == static_cast<int>(Device::DevWhiteBalanceManual)) {
         setWhiteBalanceManual(uiState.whiteBalanceKelvin);
     } else {
@@ -1428,9 +1405,6 @@ void CameraController::saveCurrentStateToConfig()
     settings.contrast = m_currentState.contrast;
     settings.saturationAuto = m_currentState.saturationAuto;
     settings.saturation = m_currentState.saturation;
-    settings.hue = m_currentState.hue;
-    settings.sharpness = m_currentState.sharpness;
-    settings.antiFlicker = m_currentState.antiFlicker;
     settings.whiteBalance = m_currentState.whiteBalance;
     settings.whiteBalanceKelvin = m_currentState.whiteBalanceKelvin;
     settings.focus = m_currentState.autoFocusEnabled ? -1 : m_currentState.manualFocusValue;
@@ -1511,7 +1485,6 @@ void CameraController::refreshControlRanges()
                 return ParamRange{range.min, range.max, range.step,
                                   range.defaultValue, range.valid};
             };
-            m_uvcExposureRange = convert(backend.getExposureRange());
             m_gainRange = convert(backend.getGainRange());
             m_backlightRange = convert(backend.getBacklightCompensationRange());
         }
@@ -1545,7 +1518,6 @@ void CameraController::resetControlRanges()
     m_sharpnessRange = {};
     m_exposureRange = {};
     m_antiFlickerRange = {};
-    m_uvcExposureRange = {};
     m_gainRange = {};
     m_backlightRange = {};
     m_whiteBalanceKelvinRange = {};

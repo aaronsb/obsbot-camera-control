@@ -61,11 +61,6 @@ public:
     int getZoomAbsolute();
     ControlRange getZoomRange();
 
-    bool setAutoExposure(bool automatic);
-    bool getAutoExposure();
-    bool setExposureAbsolute(int value);
-    int getExposureAbsolute();
-    ControlRange getExposureRange();
     bool setGain(int value);
     int getGain();
     ControlRange getGainRange();

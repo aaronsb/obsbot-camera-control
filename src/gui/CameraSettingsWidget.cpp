@@ -68,10 +68,6 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
 
     QHBoxLayout *exposureLayout = new QHBoxLayout();
     m_exposureAutoCheckBox = new QCheckBox("Auto Exposure", this);
-    m_exposureAutoCheckBox->setToolTip(
-        "<b>Shutter Priority</b><br>"
-        "Keeps exposure time camera-managed and relatively short. "
-        "It does not automatically increase image brightness or gain.");
     connect(m_exposureAutoCheckBox, &QCheckBox::toggled,
             this, &CameraSettingsWidget::onExposureAutoToggled);
     exposureLayout->addWidget(m_exposureAutoCheckBox);
@@ -131,13 +127,6 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
         groupLayout->addWidget(rowWidget);
         return reset;
     };
-    QPushButton *exposureReset = addUvcSlider(
-        "Exposure:", m_uvcExposureRow, m_uvcExposureSlider,
-        &CameraController::setTiny4kExposure);
-    connect(exposureReset, &QPushButton::clicked, this, [this]() {
-        auto range = m_controller->getTiny4kExposureRange();
-        if (range.valid) m_uvcExposureSlider->setValue(range.defaultValue);
-    });
     QPushButton *gainReset = addUvcSlider(
         "Gain:", m_gainRow, m_gainSlider, &CameraController::setTiny4kGain);
     connect(gainReset, &QPushButton::clicked, this, [this]() {
@@ -448,12 +437,7 @@ void CameraSettingsWidget::onExposureAutoToggled(bool checked)
 {
     m_userInitiated = true;
     m_exposureComboBox->setEnabled(!checked);
-    m_uvcExposureSlider->setEnabled(!checked);
-    if (m_controller->hasTiny4kCapabilities())
-        m_controller->setTiny4kAutoExposure(checked);
-    else
-        m_controller->setExposure(
-            m_exposureComboBox->currentData().toInt(), checked);
+    m_controller->setExposure(m_exposureComboBox->currentData().toInt(), checked);
     m_commandTimer->start(1000);
 }
 
@@ -604,10 +588,9 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
 
     const bool tiny4k = m_controller->hasTiny4kCapabilities();
     m_tiny4kDeviceGroup->setVisible(tiny4k);
-    m_uvcExposureRow->setVisible(tiny4k);
     m_gainRow->setVisible(tiny4k);
     m_backlightRow->setVisible(tiny4k);
-    m_exposureAutoCheckBox->setVisible(true);
+    m_exposureAutoCheckBox->setVisible(!tiny4k);
     m_exposureLabel->setVisible(!tiny4k);
     m_exposureComboBox->setVisible(!tiny4k);
 
@@ -640,7 +623,6 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
             slider->setValue(value);
             slider->blockSignals(false);
         };
-        syncSlider(m_uvcExposureSlider, state.uvcExposure);
         syncSlider(m_gainSlider, state.gain);
         syncSlider(m_backlightSlider, state.backlightCompensation);
 
@@ -648,7 +630,6 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
         m_exposureAutoCheckBox->setChecked(state.exposureAuto);
         m_exposureAutoCheckBox->blockSignals(false);
         m_exposureComboBox->setEnabled(!state.exposureAuto);
-        m_uvcExposureSlider->setEnabled(!state.exposureAuto);
         int exposureIndex = m_exposureComboBox->findData(state.exposure);
         if (exposureIndex >= 0) {
             m_exposureComboBox->blockSignals(true);
@@ -764,8 +745,6 @@ void CameraSettingsWidget::applyControlRanges()
                QStringLiteral("Adjust image hue (%1-%2)"));
     applyRange(m_controller->getSharpnessRange(), m_sharpnessSlider, m_sharpnessRangeApplied,
                QStringLiteral("Adjust image sharpness (%1-%2)"));
-    applyRange(m_controller->getTiny4kExposureRange(), m_uvcExposureSlider,
-               m_uvcExposureRangeApplied, QStringLiteral("UVC exposure (%1-%2)"));
     applyRange(m_controller->getGainRange(), m_gainSlider,
                m_gainRangeApplied, QStringLiteral("UVC gain (%1-%2)"));
     applyRange(m_controller->getBacklightCompensationRange(), m_backlightSlider,

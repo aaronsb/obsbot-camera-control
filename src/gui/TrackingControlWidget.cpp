@@ -136,7 +136,7 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
 
     layout->addWidget(m_trackingGroupBox);
 
-    // Zoom remains available while auto-framing is enabled.
+    // Zoom and field of view share the tracking restrictions below.
     QWidget *zoomControls = new QWidget(this);
     QVBoxLayout *zoomGroupLayout = new QVBoxLayout(zoomControls);
     zoomGroupLayout->setContentsMargins(0, 12, 0, 0);
@@ -313,7 +313,6 @@ void TrackingControlWidget::setFaceFocusEnabled(bool enabled)
 {
     QSignalBlocker blocker(m_faceFocusCheckBox);
     m_faceFocusCheckBox->setChecked(enabled);
-    m_focusSlider->setEnabled(!enabled);
 }
 
 void TrackingControlWidget::setTrackSpeed(int speedMode)
@@ -483,10 +482,12 @@ void TrackingControlWidget::updateFromState(const CameraController::CameraState 
 
     if (!commandInFlight && !isSettling) {
         static constexpr int presetZoom[] = {100, 105, 115};
+        const bool tiny = m_controller->hasOriginalTinyCapabilities();
         const int currentZoom = qRound(state.zoom * 100.0);
         for (int mode = 0; mode < 3; ++mode) {
             m_fovButtons[mode]->blockSignals(true);
-            m_fovButtons[mode]->setChecked(currentZoom == presetZoom[mode]);
+            m_fovButtons[mode]->setChecked(tiny ? currentZoom == presetZoom[mode]
+                                                 : state.fovMode == mode);
             m_fovButtons[mode]->blockSignals(false);
         }
     }
@@ -631,6 +632,8 @@ void TrackingControlWidget::updatePTZControlsState()
         || (m_controller->hasGimbal() && !m_autoZoomCheckBox->isChecked());
     m_zoomSlider->setEnabled(zoomUsable);
     m_zoomLabel->setEnabled(zoomUsable);
+    for (auto *button : m_fovButtons)
+        button->setEnabled(zoomUsable && !m_controller->isV4l2Only());
 
     m_originalTinyContainer->setEnabled(tracking);
 }
@@ -701,7 +704,8 @@ void TrackingControlWidget::onAutoFocusToggled(bool checked)
     m_dirtyFocus = false;
     m_userInitiated = true;
     // Pass the slider position either way so it is kept for manual mode
-    m_controller->setFocusAbsolute(m_focusSlider->value(), checked);
+    if (m_controller->setFocusAbsolute(m_focusSlider->value(), checked) && !checked)
+        setFaceFocusEnabled(false);
     m_autoFocusHold.setRemainingTime(5000);
     m_commandTimer->start(1000);
 }
@@ -709,7 +713,14 @@ void TrackingControlWidget::onAutoFocusToggled(bool checked)
 void TrackingControlWidget::onFaceFocusToggled(bool checked)
 {
     m_userInitiated = true;
-    m_controller->setFaceFocus(checked);
+    if (m_controller->setFaceFocus(checked) && checked) {
+        // Face focus switches the lens back to automatic mode.
+        m_dirtyFocus = false;
+        QSignalBlocker blocker(m_autoFocusCheckBox);
+        m_autoFocusCheckBox->setChecked(true);
+        m_focusSlider->setEnabled(false);
+        m_autoFocusHold.setRemainingTime(5000);
+    }
     m_commandTimer->start(1000);
 }
 

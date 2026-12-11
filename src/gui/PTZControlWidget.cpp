@@ -147,6 +147,7 @@ void PTZControlWidget::onRecallPreset()
 
     auto &preset = m_presets[static_cast<size_t>(index)];
     if (!preset.defined) {
+        storePreset(index);
         return;
     }
 
@@ -248,16 +249,12 @@ void PTZControlWidget::updatePresetLabel(int index)
         return;
     }
 
-    preset.recallButton->setText(preset.name);
-    preset.recallButton->setStyleSheet(
-        preset.defined
-            ? QString()
-            : QString("color: palette(mid); background-color: palette(midlight);"));
+    preset.recallButton->setText(preset.defined ? preset.name : tr("Save %1").arg(index + 1));
     // Hardware-backed models can save a real gimbal position while reporting
     // zero for absolute pan/tilt, so do not present cached coordinates as fact.
     preset.recallButton->setToolTip(preset.defined
-        ? "Right click to change"
-        : "Right click to set");
+        ? tr("Click to recall. Right-click to update, rename or delete.")
+        : tr("Empty preset. Click to save."));
 }
 
 void PTZControlWidget::storeImagePreset(int index)
@@ -348,6 +345,7 @@ void PTZControlWidget::onRecallImagePreset()
 
     auto &preset = m_imagePresets[static_cast<size_t>(index)];
     if (!preset.state.defined) {
+        storeImagePreset(index);
         return;
     }
 
@@ -374,13 +372,10 @@ void PTZControlWidget::updateImagePresetLabel(int index)
     if (!preset.recallButton) {
         return;
     }
-    preset.recallButton->setText(preset.name);
-    preset.recallButton->setStyleSheet(preset.state.defined
-        ? QString()
-        : QString("color: palette(mid); background-color: palette(midlight);"));
+    preset.recallButton->setText(preset.state.defined ? preset.name : tr("Save %1").arg(index + 1));
     preset.recallButton->setToolTip(preset.state.defined
-        ? "Right click to change"
-        : "Right click to set");
+        ? tr("Click to recall. Right-click to update, rename or delete.")
+        : tr("Empty preset. Click to save."));
 }
 
 void PTZControlWidget::applyImagePresetStates(const std::array<ImagePresetState, 3> &presets)

@@ -27,8 +27,8 @@ public:
         QString name;
         QString serialNumber;
         QString version;
-        int productType;
-        bool connected;
+        int productType = -1;
+        bool connected = false;
     };
 
     struct CameraState {
@@ -56,7 +56,6 @@ public:
         bool exposureAuto;
         int exposure;
         int antiFlicker;
-        int uvcExposure;
         int gain;
         int backlightCompensation;
 
@@ -143,8 +142,6 @@ public:
     bool saveHardwarePreset(int id);
     bool recallHardwarePreset(int id);
     bool setGimbalSpeed(double pitch, double pan);
-    bool setTiny4kExposure(int value);
-    bool setTiny4kAutoExposure(bool automatic);
     bool setTiny4kGain(int value);
     bool setTiny4kBacklightCompensation(int value);
 
@@ -179,7 +176,6 @@ public:
     ParamRange getSharpnessRange() const { return m_sharpnessRange; }
     ParamRange getExposureRange() const { return m_exposureRange; }
     ParamRange getAntiFlickerRange() const { return m_antiFlickerRange; }
-    ParamRange getTiny4kExposureRange() const { return m_uvcExposureRange; }
     ParamRange getGainRange() const { return m_gainRange; }
     ParamRange getBacklightCompensationRange() const { return m_backlightRange; }
     ParamRange getWhiteBalanceKelvinRange() const { return m_whiteBalanceKelvinRange; }
@@ -216,7 +212,6 @@ private:
     ParamRange m_sharpnessRange;
     ParamRange m_exposureRange;
     ParamRange m_antiFlickerRange;
-    ParamRange m_uvcExposureRange;
     ParamRange m_gainRange;
     ParamRange m_backlightRange;
     ParamRange m_whiteBalanceKelvinRange;
@@ -240,6 +235,7 @@ private:
     bool executeCommand(const QString &description, std::function<int32_t()> command);
     void updateState(bool includeImageControls = true);
     void saveCurrentStateToConfig();  // Update config with current camera state
+    void applyImageOverrides();
     void refreshControlRanges();
     void resetControlRanges();
     int clampToRange(int value, const ParamRange &range, int fallbackMin, int fallbackMax) const;

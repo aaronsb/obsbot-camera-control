@@ -43,9 +43,9 @@ void Config::setDefaults()
     m_settings.contrast = 128;
     m_settings.saturationAuto = true;
     m_settings.saturation = 128;
-    m_settings.hue = 50;
-    m_settings.sharpness = 50;
-    m_settings.antiFlicker = 1;
+    m_settings.hue.reset();
+    m_settings.sharpness.reset();
+    m_settings.antiFlicker.reset();
     m_settings.whiteBalance = 0;      // Auto
     m_settings.whiteBalanceKelvin = 5000;
     m_settings.focus = -1;            // Auto focus
@@ -194,6 +194,9 @@ bool Config::load(std::vector<ValidationError> &errors)
         "hue",
         "sharpness",
         "anti_flicker",
+        "hue_override",
+        "sharpness_override",
+        "anti_flicker_override",
         "audio_auto_gain",
         "preview_format",
         "virtual_camera_enabled",
@@ -520,15 +523,19 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
             return false;
         }
     } else if (key == "hue" || key == "sharpness" || key == "anti_flicker") {
+        // Earlier builds saved these keys even when the user never touched
+        // the controls. Only explicit overrides are safe to replay.
+        return true;
+    } else if (key == "hue_override" || key == "sharpness_override" || key == "anti_flicker_override") {
         try {
             int parsed = std::stoi(value);
-            const int maximum = key == "anti_flicker" ? 3 : 100;
+            const int maximum = key == "anti_flicker_override" ? 3 : 100;
             if (parsed < 0 || parsed > maximum) {
                 addError(InvalidValue, key + " is out of range");
                 return false;
             }
-            if (key == "hue") m_settings.hue = parsed;
-            else if (key == "sharpness") m_settings.sharpness = parsed;
+            if (key == "hue_override") m_settings.hue = parsed;
+            else if (key == "sharpness_override") m_settings.sharpness = parsed;
             else m_settings.antiFlicker = parsed;
         } catch (...) {
             addError(InvalidValue, key + " must be an integer");
@@ -844,12 +851,13 @@ bool Config::save()
     file << "# Saturation (0-255, default 128)\n";
     file << "saturation=" << m_settings.saturation << "\n\n";
 
-    file << "# Hue and sharpness (camera range is applied at runtime)\n";
-    file << "hue=" << m_settings.hue << "\n";
-    file << "sharpness=" << m_settings.sharpness << "\n\n";
-
-    file << "# Anti-flicker (0=Off,1=50Hz,2=60Hz,3=Auto when supported)\n";
-    file << "anti_flicker=" << m_settings.antiFlicker << "\n\n";
+    file << "# Optional image overrides. Omit to keep the camera setting.\n";
+    if (m_settings.hue)
+        file << "hue_override=" << *m_settings.hue << "\n";
+    if (m_settings.sharpness)
+        file << "sharpness_override=" << *m_settings.sharpness << "\n";
+    if (m_settings.antiFlicker)
+        file << "anti_flicker_override=" << *m_settings.antiFlicker << "\n";
 
     file << "# White Balance (auto/daylight/fluorescent/tungsten/flash/fine/cloudy/shade)\n";
     std::string wbStr;

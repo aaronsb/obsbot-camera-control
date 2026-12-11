@@ -139,8 +139,9 @@ public:
     bool setVerticalMode(bool enabled);
     bool restoreFactorySettings();
     bool setCurrentViewAsBootPosition();
-    bool saveHardwarePreset(int id);
-    bool recallHardwarePreset(int id);
+    static Device::FovType originalTinyFovForZoom(double zoom);
+    bool saveHardwarePreset(int id, CameraState &state);
+    void recallPositionPreset(int id, double pan, double tilt, double zoom);
     bool setGimbalSpeed(double pitch, double pan);
     bool setTiny4kGain(int value);
     bool setTiny4kBacklightCompensation(int value);

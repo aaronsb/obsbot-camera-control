@@ -151,12 +151,7 @@ void PTZControlWidget::onRecallPreset()
         return;
     }
 
-    if (m_controller->hasTiny4kCapabilities()
-            && m_controller->recallHardwarePreset(index)) {
-        return;
-    }
-    m_controller->setPanTilt(preset.pan, preset.tilt);
-    m_controller->setZoom(preset.zoom);
+    m_controller->recallPositionPreset(index, preset.pan, preset.tilt, preset.zoom);
 }
 
 void PTZControlWidget::storePreset(int index)
@@ -166,6 +161,10 @@ void PTZControlWidget::storePreset(int index)
     }
 
     auto state = m_controller->getCurrentState();
+    if (m_controller->hasTiny4kCapabilities()
+            && !m_controller->saveHardwarePreset(index, state)) {
+        return;
+    }
     auto &preset = m_presets[static_cast<size_t>(index)];
     preset.defined = true;
     preset.pan = state.pan;
@@ -173,9 +172,6 @@ void PTZControlWidget::storePreset(int index)
     preset.zoom = state.zoom;
     updatePresetLabel(index);
 
-    if (m_controller->hasTiny4kCapabilities()) {
-        m_controller->saveHardwarePreset(index);
-    }
     emit presetUpdated(index, preset.pan, preset.tilt, preset.zoom,
                        true, preset.name);
 }

@@ -471,13 +471,11 @@ void TrackingControlWidget::updateFromState(const CameraController::CameraState 
     }
 
     if (!commandInFlight && !isSettling) {
-        static constexpr int presetZoom[] = {100, 105, 115};
-        const bool tiny = m_controller->hasOriginalTinyCapabilities();
-        const int currentZoom = qRound(state.zoom * 100.0);
+        const int selected = m_controller->hasOriginalTinyCapabilities()
+            ? CameraController::originalTinyFovForZoom(state.zoom) : state.fovMode;
         for (int mode = 0; mode < 3; ++mode) {
             m_fovButtons[mode]->blockSignals(true);
-            m_fovButtons[mode]->setChecked(tiny ? currentZoom == presetZoom[mode]
-                                                 : state.fovMode == mode);
+            m_fovButtons[mode]->setChecked(selected == mode);
             m_fovButtons[mode]->blockSignals(false);
         }
     }

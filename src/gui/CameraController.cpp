@@ -4,6 +4,10 @@
 #include <algorithm>
 #include <cstring>
 
+// The original Tiny family reports the three native fields of view as
+// these zoom percentages. Console presets store the zoom as a multiplier.
+static constexpr int kTinyFovZoom[] = {100, 105, 115};
+
 static constexpr int kDefaultWhiteBalanceKelvin = 4800;
 
 static QString productDisplayName(int productType, const QString &fallback)
@@ -573,8 +577,11 @@ bool CameraController::setZoom(double zoom)
 
     if (success) {
         m_currentState.zoom = zoom;
-        if (!m_v4l2Only && isOriginalTinyFamily())
+        if (!m_v4l2Only && isOriginalTinyFamily()) {
+            m_currentState.zoomRatio = qRound(zoom * 100.0);
             m_currentState.fovMode = Device::FovTypeNull;
+            m_zoomPollingPause.start();
+        }
         emit stateChanged(m_currentState);
     }
 
@@ -640,9 +647,8 @@ bool CameraController::setFOV(int fovMode)
     if (success) {
         m_currentState.fovMode = fovMode;
         if (isOriginalTinyFamily()) {
-            static constexpr double presetZoom[] = {1.00, 1.05, 1.15};
-            m_currentState.zoom = presetZoom[fovMode];
-            m_currentState.zoomRatio = qRound(m_currentState.zoom * 100.0);
+            m_currentState.zoomRatio = kTinyFovZoom[fovMode];
+            m_currentState.zoom = m_currentState.zoomRatio / 100.0;
             // Tiny/Tiny 4K can briefly report the previous zoom after changing
             // FOV. Preserve the intended preset until the camera has caught up.
             m_zoomPollingPause.start();
@@ -858,33 +864,66 @@ bool CameraController::setCurrentViewAsBootPosition()
     });
 }
 
-bool CameraController::saveHardwarePreset(int id)
+Device::FovType CameraController::originalTinyFovForZoom(double zoom)
 {
-    if (!m_connected || m_v4l2Only || !isOriginalTinyFamily()) return false;
+    const int percent = qRound(zoom * 100.0);
+    for (int mode = Device::FovType86; mode <= Device::FovType65; ++mode) {
+        if (percent == kTinyFovZoom[mode])
+            return static_cast<Device::FovType>(mode);
+    }
+    return Device::FovTypeNull;
+}
+
+bool CameraController::saveHardwarePreset(int id, CameraState &state)
+{
+    if (!m_connected || m_v4l2Only || !isTiny4k()) return false;
     float attitude[3] = {};
-    if (m_device->gimbalGetAttitudeInfoR(attitude) != 0) return false;
-    float zoom = 1.0f;
-    if (m_device->cameraGetZoomAbsoluteR(zoom) != 0) return false;
+    if (!executeCommand("Read gimbal position", [this, &attitude]() {
+            return m_device->gimbalGetAttitudeInfoR(attitude);
+        })) return false;
+
     Device::PresetPosInfo preset{};
     preset.id = id;
     preset.roll = attitude[0];
     preset.pitch = attitude[1];
     preset.yaw = attitude[2];
-    preset.zoom = zoom;
+    // cameraGetZoomAbsoluteR can still report the last manual zoom after
+    // a native FOV change. Use the same framing as the Console.
+    preset.zoom = static_cast<float>(state.zoom);
     QByteArray name = QString("Preset %1").arg(id + 1).toUtf8();
     preset.name_len = qMin(name.size(), 63);
     std::memcpy(preset.name, name.constData(), preset.name_len);
-    return executeCommand("Save hardware preset", [this, preset]() mutable {
-        return m_device->aiAddGimbalPresetR(&preset);
-    });
+    if (!executeCommand("Save hardware preset", [this, &preset]() {
+            return m_device->aiAddGimbalPresetR(&preset);
+        })) return false;
+
+    // Keep an accurate fallback even when the gimbal moved outside the app.
+    state.pan = qBound(-1.0, attitude[2] / 120.0, 1.0);
+    state.tilt = qBound(-1.0, attitude[1] / 90.0, 1.0);
+    return true;
 }
 
-bool CameraController::recallHardwarePreset(int id)
+void CameraController::recallPositionPreset(int id, double pan, double tilt, double zoom)
 {
-    if (!m_connected || m_v4l2Only || !isOriginalTinyFamily()) return false;
-    return executeCommand("Recall hardware preset", [this, id]() {
-        return m_device->aiTrgGimbalPresetR(id);
-    });
+    if (!m_connected) return;
+    if (!m_v4l2Only && isTiny4k()) {
+        // aiTrgGimbalPresetR applies a different zoom scale and can override
+        // a subsequent zoom command. Read just the stored angles instead.
+        Device::PresetPosInfo preset{};
+        if (m_device->aiGetGimbalPresetInfoWithIdR(&preset, id) == 0) {
+            pan = preset.yaw / 120.0;
+            tilt = preset.pitch / 90.0;
+        }
+        setPanTilt(pan, tilt);
+        const auto fov = originalTinyFovForZoom(zoom);
+        if (fov != Device::FovTypeNull) {
+            setFOV(fov);
+            return;
+        }
+    } else {
+        setPanTilt(pan, tilt);
+    }
+    setZoom(zoom);
 }
 
 bool CameraController::setGimbalSpeed(double pitch, double pan)
@@ -1148,11 +1187,10 @@ void CameraController::updateState(bool includeImageControls)
 
     m_currentState.aiMode = status.tiny.ai_mode;
     m_currentState.aiSubMode = status.tiny.ai_sub_mode;
-    // Tiny/Tiny 4K firmware 1.2.6.2 returns 2.0 from the normalized getter
-    // regardless of the actual zoom. Its status field reliably reports a
-    // 0..100 offset from 1.0x instead.
+    // The Tiny 4K zoom getter can retain the previous manual setting after
+    // an FOV change. The status offset catches up after the lens settles.
     const bool zoomPollingPaused =
-        isOriginalTinyFamily() && m_zoomPollingPause.isValid() && m_zoomPollingPause.elapsed() < 2000;
+        isOriginalTinyFamily() && m_zoomPollingPause.isValid() && m_zoomPollingPause.elapsed() < 3000;
     if (!zoomPollingPaused) {
         if (isOriginalTinyFamily() && status.tiny.zoom_ratio <= 100) {
             m_currentState.zoom = 1.0
@@ -1172,7 +1210,7 @@ void CameraController::updateState(bool includeImageControls)
     m_currentState.faceFocusEnabled = status.tiny.face_auto_focus;
     m_currentState.autoFocusEnabled = status.tiny.auto_focus;
     m_currentState.manualFocusValue = status.tiny.manual_focus_value;
-    if (status.tiny.fov >= Device::FovType86
+    if (!zoomPollingPaused && status.tiny.fov >= Device::FovType86
             && status.tiny.fov <= Device::FovTypeNull) {
         m_currentState.fovMode = status.tiny.fov;
     }
@@ -1513,6 +1551,7 @@ void CameraController::refreshControlRanges()
 
 void CameraController::resetControlRanges()
 {
+    m_zoomPollingPause.invalidate();
     m_brightnessRange = {};
     m_contrastRange = {};
     m_saturationRange = {};

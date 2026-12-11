@@ -262,7 +262,7 @@ void TrackingControlWidget::setPositionPresetsWidget(QWidget *widget)
         }
     }
     if (auto *pageLayout = qobject_cast<QVBoxLayout*>(layout())) {
-        pageLayout->insertWidget(0, widget);
+        pageLayout->insertWidget(1, widget);
     }
 }
 

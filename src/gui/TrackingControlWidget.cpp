@@ -13,10 +13,8 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     // Create debounce timer for command completion
     m_commandTimer = new QTimer(this);
     m_commandTimer->setSingleShot(true);
-    connect(m_commandTimer, &QTimer::timeout, this, [this]() {
-        if (m_controller->isConnected())
-            m_controller->saveConfig();
-    });
+    connect(m_commandTimer, &QTimer::timeout,
+            m_controller, &CameraController::saveCameraSettings);
 
     // Unified throttle for all manual controls (pan/tilt, zoom, focus)
     m_controlThrottle = new QTimer(this);

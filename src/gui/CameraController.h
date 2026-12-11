@@ -159,7 +159,8 @@ public:
 
     // Configuration
     bool loadConfig(std::vector<Config::ValidationError> &errors);
-    bool saveConfig();
+    bool saveConfig();  // Persist settings without sampling the camera.
+    bool saveCameraSettings();
     void applyConfigToCamera();  // Apply loaded config settings to camera
     void applyCurrentStateToCamera(const CameraState &uiState);  // Apply UI state to camera
     Config& getConfig() { return m_config; }
@@ -234,7 +235,6 @@ private:
     // Helper
     bool executeCommand(const QString &description, std::function<int32_t()> command);
     void updateState(bool includeImageControls = true);
-    void saveCurrentStateToConfig();  // Update config with current camera state
     void applyImageOverrides();
     void refreshControlRanges();
     void resetControlRanges();

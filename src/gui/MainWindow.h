@@ -48,7 +48,6 @@ private slots:
     void onStateChanged(const CameraController::CameraState &state);
     void onCommandFailed(const QString &description, int errorCode);
     void updateStatus();
-    void onStateChangedSaveConfig();
     void onTogglePreview(bool enabled);
     void onDetachPreviewToggled(bool checked);
     void onPreviewStarted();

@@ -112,7 +112,6 @@ void CameraPreviewWidget::setupUI()
     layout->addWidget(m_controlRow);
 
     m_statusLabel = new QLabel(tr("Preview disabled"), this);
-    m_statusLabel->setStyleSheet("color: palette(mid); font-size: 11px;");
     layout->addWidget(m_statusLabel);
 
     m_filterPreviewWidget = new FilterPreviewWidget(this);
@@ -163,7 +162,9 @@ void CameraPreviewWidget::setPreferredFormatId(const QString &formatId)
 {
     const QString requestedId = formatId.isEmpty() ? QStringLiteral("auto") : formatId;
 
-    if (!m_formatCombo) {
+    // Until discovery the combo only contains Auto. Keep the requested
+    // format for refreshFormatOptions() to match against the actual device.
+    if (!m_formatCombo || m_availableFormats.isEmpty()) {
         m_selectedFormatId = requestedId;
         return;
     }

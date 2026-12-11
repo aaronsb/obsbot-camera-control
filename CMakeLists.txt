@@ -104,3 +104,18 @@ set_target_properties(obsbot-cli PROPERTIES
     BUILD_RPATH "${SDK_LIB_DIR}"
     INSTALL_RPATH "/usr/lib"
 )
+
+option(BUILD_TESTING "Build regression tests" OFF)
+if(BUILD_TESTING)
+    enable_testing()
+    add_executable(camera-config-test
+        tests/CameraConfigTest.cpp
+        src/gui/CameraController.cpp
+        src/gui/V4l2Backend.cpp
+        src/common/Config.cpp
+    )
+    target_include_directories(camera-config-test PRIVATE src/gui src/common ${SDK_INCLUDE_DIR})
+    target_link_directories(camera-config-test PRIVATE ${SDK_LIB_DIR})
+    target_link_libraries(camera-config-test PRIVATE Qt6::Core dev)
+    add_test(NAME camera-config COMMAND camera-config-test)
+endif()

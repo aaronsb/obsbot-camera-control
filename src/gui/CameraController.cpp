@@ -715,7 +715,7 @@ bool CameraController::setFocusAbsolute(int position, bool autoFocus)
         m_currentState.manualFocusValue = position;
         // Keep the in-memory config current: a reconnect (minimize/restore,
         // replug) restores focus from it. Written to disk on the next save,
-        // with the same value saveCurrentStateToConfig() would write.
+        // with the same value saveCameraSettings() would write.
         auto settings = m_config.getSettings();
         settings.focus = autoFocus ? -1 : position;
         m_config.setSettings(settings);
@@ -1266,8 +1266,6 @@ bool CameraController::loadConfig(std::vector<Config::ValidationError> &errors)
 
 bool CameraController::saveConfig()
 {
-    // Update config with current camera state before saving
-    saveCurrentStateToConfig();
     return m_config.save();
 }
 
@@ -1374,8 +1372,11 @@ void CameraController::applyCurrentStateToCamera(const CameraState &uiState)
     }
 }
 
-void CameraController::saveCurrentStateToConfig()
+bool CameraController::saveCameraSettings()
 {
+    // A disconnected controller contains zeroes or the previous device's state.
+    if (!m_connected) return false;
+
     // Get current settings to preserve app settings (like startMinimized)
     Config::CameraSettings settings = m_config.getSettings();
 
@@ -1410,6 +1411,7 @@ void CameraController::saveCurrentStateToConfig()
     settings.focus = m_currentState.autoFocusEnabled ? -1 : m_currentState.manualFocusValue;
 
     m_config.setSettings(settings);
+    return saveConfig();
 }
 
 bool CameraController::hasGimbal() const

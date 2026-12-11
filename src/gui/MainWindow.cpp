@@ -217,9 +217,7 @@ MainWindow::MainWindow(QWidget *parent)
 MainWindow::~MainWindow()
 {
     // Save config on exit
-    if (m_controller->isConnected()) {
-        m_controller->saveConfig();
-    }
+    m_controller->saveCameraSettings();
 }
 
 bool MainWindow::isStartingMinimized() const
@@ -267,7 +265,7 @@ void MainWindow::setupUI()
     m_copyClipboardButton->setEnabled(false);
     previewHeader->addWidget(m_copyClipboardButton);
 
-    m_detachPreviewButton = new QPushButton(tr("Pop Out Preview"), m_previewCard);
+    m_detachPreviewButton = new QPushButton(tr("Pop Out"), m_previewCard);
     m_detachPreviewButton->setObjectName("detachButton");
     m_detachPreviewButton->setCheckable(true);
     m_detachPreviewButton->setEnabled(false);
@@ -914,7 +912,7 @@ void MainWindow::updatePreviewControls()
         m_detachPreviewButton->setEnabled(false);
         m_snapshotButton->setEnabled(false);
         m_copyClipboardButton->setEnabled(false);
-        m_detachPreviewButton->setText(tr("Pop Out Preview"));
+        m_detachPreviewButton->setText(tr("Pop Out"));
         m_previewToggleButton->setText(tr("Start Preview"));
     } else {
         m_detachPreviewButton->setEnabled(true);
@@ -927,7 +925,7 @@ void MainWindow::updatePreviewControls()
         }
         m_detachPreviewButton->setText(m_previewDetached
             ? tr("Attach Preview")
-            : tr("Pop Out Preview"));
+            : tr("Pop Out"));
         m_previewToggleButton->setText(tr("Stop Preview"));
     }
 }
@@ -1399,15 +1397,6 @@ void MainWindow::handleConfigErrors(const std::vector<Config::ValidationError> &
     }
 }
 
-void MainWindow::onStateChangedSaveConfig()
-{
-    // Debounced auto-save - only save if config saving is enabled
-    // This prevents saving during transitional states
-    if (m_controller->getConfig().isSavingEnabled()) {
-        m_controller->saveConfig();
-    }
-}
-
 CameraController::CameraState MainWindow::getUIState() const
 {
     // Construct a state object from current UI widget values
@@ -1787,9 +1776,7 @@ void MainWindow::onShowHideAction()
 void MainWindow::onQuitAction()
 {
     // Save config before quitting
-    if (m_controller->isConnected()) {
-        m_controller->saveConfig();
-    }
+    m_controller->saveCameraSettings();
     QApplication::quit();
 }
 
@@ -1831,9 +1818,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         std::cout << "[MainWindow] closeEvent: Quitting application" << std::endl;
         // Actually quit the application
         // Save config before quitting
-        if (m_controller->isConnected()) {
-            m_controller->saveConfig();
-        }
+        m_controller->saveCameraSettings();
         if (m_previewWidget->isPreviewEnabled()) {
             m_previewToggleButton->setChecked(false);
         }

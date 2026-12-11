@@ -98,10 +98,10 @@ void CameraPreviewWidget::setupUI()
     controlLayout->setContentsMargins(0, 0, 0, 0);
     controlLayout->setSpacing(8);
 
-    QLabel *formatLabel = new QLabel(tr("Preview Quality:"), this);
-    formatLabel->setStyleSheet("font-size: 11px;");
+    QLabel *formatLabel = new QLabel(tr("Quality:"), this);
 
     m_formatCombo = new QComboBox(this);
+    m_formatCombo->setAccessibleName(tr("Preview quality"));
     m_formatCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_formatCombo->addItem(tr("Auto"), QStringLiteral("auto"));
     connect(m_formatCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),

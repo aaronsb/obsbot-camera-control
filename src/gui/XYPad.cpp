@@ -59,19 +59,22 @@ void XYPad::paintEvent(QPaintEvent *) {
     QPointF c = center();
     float r = radius();
 
-    // Boundary circle
-    p.setPen(QPen(Qt::gray, 1.5));
-    p.setBrush(QColor(40, 40, 40));
+    // The Mid role can be almost identical to the pad background on Adwaita.
+    QColor line = palette().text().color();
+    line.setAlphaF(0.55);
+    p.setPen(QPen(line, 1.5));
+    p.setBrush(palette().base());
     p.drawEllipse(c, r, r);
 
     // Crosshair
-    p.setPen(QPen(QColor(80, 80, 80), 0.5));
+    line.setAlphaF(0.35);
+    p.setPen(QPen(line, 1.0));
     p.drawLine(QPointF(c.x() - r, c.y()), QPointF(c.x() + r, c.y()));
     p.drawLine(QPointF(c.x(), c.y() - r), QPointF(c.x(), c.y() + r));
 
     // Knob
     constexpr float knobRadius = 12.0f;
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(60, 130, 240));
+    p.setBrush(palette().highlight());
     p.drawEllipse(c + m_stickOffset, knobRadius, knobRadius);
 }

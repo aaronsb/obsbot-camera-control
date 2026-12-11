@@ -8,7 +8,6 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QPalette>
 #include <QPushButton>
 #include <QSlider>
 #include <QVBoxLayout>
@@ -63,7 +62,6 @@ VideoEffectsWidget::VideoEffectsWidget(QWidget *parent)
            "They do not change the physical camera output."),
         this);
     infoLabel->setWordWrap(true);
-    infoLabel->setForegroundRole(QPalette::PlaceholderText);
     QFont infoFont = infoLabel->font();
     infoFont.setPointSizeF(std::max(1.0, infoFont.pointSizeF() - 1.0));
     infoLabel->setFont(infoFont);

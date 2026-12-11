@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <QFont>
 #include <QLabel>
-#include <QPalette>
 #include <dev/dev.hpp>
 
 TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidget *parent)
@@ -35,7 +34,6 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
 
     m_trackingCheckBox = new QPushButton("Enable", this);
     m_trackingCheckBox->setCheckable(true);
-    m_trackingCheckBox->setStyleSheet("font-weight: 600; font-size: 14px;");
     connect(m_trackingCheckBox, &QPushButton::toggled,
             this, &TrackingControlWidget::onTrackingToggled);
     groupLayout->addWidget(m_trackingCheckBox);
@@ -71,7 +69,6 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
 
     QHBoxLayout *modeLayout = new QHBoxLayout();
     QLabel *modeLabel = new QLabel("Tracking Mode", this);
-    modeLabel->setStyleSheet("font-size: 11px; font-weight: 600;");
     m_modeCombo = new QComboBox(this);
     m_modeCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_modeCombo->addItem("Off", Device::AiWorkModeNone);
@@ -88,7 +85,6 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
 
     QHBoxLayout *subModeLayout = new QHBoxLayout();
     QLabel *subModeLabel = new QLabel("Human Sub-Mode", this);
-    subModeLabel->setStyleSheet("font-size: 11px; font-weight: 600;");
     m_humanSubModeCombo = new QComboBox(this);
     m_humanSubModeCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_humanSubModeCombo->addItem("Normal", Device::AiSubModeNormal);
@@ -104,12 +100,10 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
 
     m_autoZoomCheckBox = new QCheckBox("Enable AI Auto Zoom", this);
     connect(m_autoZoomCheckBox, &QCheckBox::toggled, this, &TrackingControlWidget::onAutoZoomToggled);
-    m_autoZoomCheckBox->setStyleSheet("font-size: 11px;");
     advancedLayout->addWidget(m_autoZoomCheckBox);
 
     QHBoxLayout *speedLayout = new QHBoxLayout();
     QLabel *speedLabel = new QLabel("Tracking Speed", this);
-    speedLabel->setStyleSheet("font-size: 11px; font-weight: 600;");
     m_speedCombo = new QComboBox(this);
     m_speedCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_speedCombo->addItem("Lazy", Device::AiTrackSpeedLazy);
@@ -125,7 +119,6 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     advancedLayout->addLayout(speedLayout);
 
     m_audioGainCheckBox = new QCheckBox("Enable Audio Auto Gain", this);
-    m_audioGainCheckBox->setStyleSheet("font-size: 11px;");
     connect(m_audioGainCheckBox, &QCheckBox::toggled, this, &TrackingControlWidget::onAudioGainToggled);
     advancedLayout->addWidget(m_audioGainCheckBox);
 
@@ -243,7 +236,6 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     // Position label (full width below both columns)
     m_positionLabel = new QLabel("Position: Pan 0.00, Tilt 0.00", this);
     m_positionLabel->setAlignment(Qt::AlignCenter);
-    m_positionLabel->setForegroundRole(QPalette::PlaceholderText);
     QFont positionFont = m_positionLabel->font();
     positionFont.setPointSizeF(std::max(1.0, positionFont.pointSizeF() - 1.0));
     m_positionLabel->setFont(positionFont);

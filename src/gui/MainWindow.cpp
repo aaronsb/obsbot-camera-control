@@ -33,6 +33,7 @@
 #include <QClipboard>
 #include <QDateTime>
 #include <QDir>
+#include <QFormLayout>
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -243,27 +244,28 @@ void MainWindow::setupUI()
     m_previewCard = new QFrame(m_splitter);
     m_previewCard->setObjectName("previewCard");
     m_previewCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    m_previewCard->setMinimumWidth(520);
     QVBoxLayout *previewLayout = new QVBoxLayout(m_previewCard);
     previewLayout->setContentsMargins(16, 16, 16, 16);
     previewLayout->setSpacing(12);
 
-    QHBoxLayout *previewHeader = new QHBoxLayout();
+    auto *previewHeader = new QFormLayout();
     previewHeader->setContentsMargins(0, 0, 0, 0);
     previewHeader->setSpacing(8);
-
-    previewHeader->addStretch();
+    previewHeader->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    previewHeader->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto *previewActions = new QHBoxLayout();
+    previewActions->addStretch();
 
     m_snapshotButton = new QPushButton(tr("Snapshot"), m_previewCard);
     m_snapshotButton->setObjectName("snapshotButton");
     m_snapshotButton->setEnabled(false);
-    previewHeader->addWidget(m_snapshotButton);
+    previewActions->addWidget(m_snapshotButton);
 
     m_copyClipboardButton = new QPushButton(tr("Copy"), m_previewCard);
     m_copyClipboardButton->setObjectName("copyClipboardButton");
     m_copyClipboardButton->setToolTip(tr("Copy current frame to clipboard"));
     m_copyClipboardButton->setEnabled(false);
-    previewHeader->addWidget(m_copyClipboardButton);
+    previewActions->addWidget(m_copyClipboardButton);
 
     m_detachPreviewButton = new QPushButton(tr("Pop Out"), m_previewCard);
     m_detachPreviewButton->setObjectName("detachButton");
@@ -271,7 +273,7 @@ void MainWindow::setupUI()
     m_detachPreviewButton->setEnabled(false);
     connect(m_detachPreviewButton, &QPushButton::toggled,
             this, &MainWindow::onDetachPreviewToggled);
-    previewHeader->addWidget(m_detachPreviewButton);
+    previewActions->addWidget(m_detachPreviewButton);
     previewLayout->addLayout(previewHeader);
 
     m_previewStack = new QStackedWidget(m_previewCard);
@@ -286,7 +288,9 @@ void MainWindow::setupUI()
     // Move the preview widget's control row into the header for compact layout
     QWidget *controlRow = m_previewWidget->findChild<QWidget*>("controlRow");
     if (controlRow) {
-        previewHeader->insertWidget(0, controlRow);
+        previewHeader->addRow(controlRow, previewActions);
+    } else {
+        previewHeader->addRow(previewActions);
     }
 
     m_previewStack->addWidget(m_previewWidget);
@@ -519,7 +523,6 @@ void MainWindow::setupUI()
 
     QLabel *virtualResolutionHint = new QLabel(tr("Pick a fixed size to keep Zoom and other apps happy when you change preview quality."), virtualCameraGroup);
     virtualResolutionHint->setWordWrap(true);
-    virtualResolutionHint->setStyleSheet("color: palette(mid); font-size: 11px;");
     virtualLayout->addWidget(virtualResolutionHint);
     virtualCameraPageLayout->addWidget(virtualCameraGroup);
     virtualCameraPageLayout->addStretch();
@@ -554,7 +557,6 @@ void MainWindow::setupUI()
 
     QLabel *snapshotHint = new QLabel(tr("Use Copy to also place the image on the clipboard. Leave blank for the default path shown above."), snapshotGroup);
     snapshotHint->setWordWrap(true);
-    snapshotHint->setForegroundRole(QPalette::PlaceholderText);
     QFont snapshotHintFont = snapshotHint->font();
     snapshotHintFont.setPointSizeF(
         std::max(1.0, snapshotHintFont.pointSizeF() - 1.0));
@@ -632,64 +634,33 @@ void MainWindow::applyModernStyle()
     }
     m_isApplyingStyle = true;
 
-    const QPalette pal = palette();
+    QPalette pal = palette();
+    pal.setCurrentColorGroup(QPalette::Active);
 
     const QColor window = pal.color(QPalette::Window);
     const QColor base = pal.color(QPalette::Base);
     const QColor text = pal.color(QPalette::WindowText);
-    const QColor button = pal.color(QPalette::Button);
-    const QColor buttonText = pal.color(QPalette::ButtonText);
     const QColor highlight = pal.color(QPalette::Highlight);
     const QColor highlightedText = pal.color(QPalette::HighlightedText);
     const QColor shadow = pal.color(QPalette::Shadow);
-    const QColor brightText = pal.color(QPalette::BrightText);
-    const QColor placeholder = pal.color(QPalette::PlaceholderText);
 
     const QColor cardBackground = blendColors(base, window, 0.5);
     const QColor cardBorder = withAlphaF(blendColors(shadow, text, 0.4), 0.45);
 
     const QColor mutedTone = blendColors(text, shadow, 0.35);
-    const QColor mutedBackground = withAlphaF(blendColors(mutedTone, cardBackground, 0.2), 0.35);
+    const QColor mutedBackground = withAlphaF(blendColors(mutedTone, cardBackground, 0.2), 0.12);
     const QColor mutedBorder = withAlphaF(blendColors(mutedTone, cardBorder, 0.4), 0.55);
     const QColor mutedChipBackground = withAlphaF(blendColors(mutedTone, cardBackground, 0.25), 0.6);
     const QColor mutedChipText = blendColors(text, highlightedText, 0.1);
 
-    const QColor accentBackground = withAlphaF(blendColors(highlight, cardBackground, 0.25), 0.48);
+    const QColor accentBackground = withAlphaF(blendColors(highlight, cardBackground, 0.25), 0.18);
     const QColor accentBorder = withAlphaF(blendColors(highlight, cardBorder, 0.25), 0.75);
-    const QColor accentChipText = blendColors(highlightedText.isValid() ? highlightedText : brightText, text, 0.2);
+    const QColor accentChipText = blendColors(highlightedText, text, 0.2);
     const QColor connectedStatusColor = QColor(QStringLiteral("#22c55e"));
 
-    const QColor warningColor = blendColors(highlight.lighter(140), text, 0.4);
-
-    const QColor previewPlaceholderText = placeholder.isValid()
-        ? placeholder
-        : blendColors(text, mutedTone, 0.45);
+    const QColor warningColor = blendColors(highlight, text, 0.75);
+    const QColor previewPlaceholderText = blendColors(text, cardBackground, 0.20);
     const QColor previewPlaceholderBorder = withAlphaF(blendColors(text, cardBackground, 0.2), 0.35);
-
-    const QColor buttonBase = withAlphaF(blendColors(button, cardBackground, 0.2), 0.55);
-    const QColor buttonHover = withAlphaF(blendColors(button, cardBackground, 0.15), 0.7);
-    const QColor buttonPressed = withAlphaF(blendColors(button, cardBackground, 0.1), 0.8);
-    const QColor buttonTextColor = buttonText.isValid() ? buttonText : text;
-
-    const QColor primaryBackground = highlight;
-    const QColor primaryHover = highlight.lighter(115);
-    const QColor primaryChecked = highlight.darker(120);
-    const QColor primaryCheckedHover = highlight.darker(135);
-    const QColor primaryText = highlightedText.isValid() ? highlightedText : brightText;
-
-    const QColor secondaryBackground = buttonBase;
-    const QColor secondaryHover = withAlphaF(blendColors(button, cardBackground, 0.18), 0.75);
-
-    const QColor comboBorder = withAlphaF(blendColors(text, cardBackground, 0.3), 0.5);
-    const QColor comboBackground = withAlphaF(blendColors(button, cardBackground, 0.25), 0.6);
-    const QColor comboPopupBackground = cardBackground;
-    const QColor comboPopupBorder = withAlphaF(blendColors(text, cardBorder, 0.25), 0.6);
-    const QColor comboSelectionBackground = withAlphaF(highlight, 0.75);
-    const QColor comboSelectionText = accentChipText;
-
-    const QColor footerStatusColor = withAlphaF(text, 0.65);
-    const QColor footerCheckboxColor = withAlphaF(text, 0.7);
-    const QColor detachCheckedText = highlight;
 
     const QString style = QStringLiteral(R"(
         QFrame#previewCard, QFrame#controlCard {
@@ -705,6 +676,9 @@ void MainWindow::applyModernStyle()
         QFrame#statusBanner[state="connected"] {
             background-color: %5;
             border: 1px solid %6;
+        }
+        QLabel#deviceInfoLabel, QLabel#footerStatus {
+            color: %14;
         }
         QLabel#deviceInfoLabel {
             font-weight: 600;
@@ -732,12 +706,6 @@ void MainWindow::applyModernStyle()
             border: none;
             margin-top: 10px;
         }
-        QLabel#footerStatus {
-            color: %14;
-        }
-        QCheckBox#footerCheckbox {
-            color: %15;
-        }
     )")
         .arg(toCssColor(cardBackground))
         .arg(toCssColor(cardBorder))
@@ -752,8 +720,7 @@ void MainWindow::applyModernStyle()
         .arg(toCssColor(warningColor))
         .arg(toCssColor(previewPlaceholderText))
         .arg(toCssColor(previewPlaceholderBorder))
-        .arg(toCssColor(footerStatusColor))
-        .arg(toCssColor(footerCheckboxColor));
+        .arg(toCssColor(text));
 
     setStyleSheet(style);
     m_isApplyingStyle = false;

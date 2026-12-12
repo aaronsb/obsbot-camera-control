@@ -3,6 +3,7 @@
 
 #include <string>
 #include <map>
+#include <optional>
 #include <vector>
 #include <array>
 
@@ -33,6 +34,7 @@ public:
     struct CameraSettings {
         struct PresetSlot {
             bool defined;
+            std::string name;
             double pan;
             double tilt;
             double zoom;
@@ -52,6 +54,7 @@ public:
         int aiSubMode;        // Device::AiSubModeType
         bool autoZoom;        // Enable adaptive auto zoom
         int trackSpeed;       // Device::AiTrackSpeedType
+        int trackingStyle;    // Device::AiVerticalTrackType (Tiny/Tiny 4K)
 
         // Image controls
         bool brightnessAuto;  // Auto mode for brightness
@@ -60,6 +63,9 @@ public:
         int contrast;         // Typically 0-255 or similar range
         bool saturationAuto;  // Auto mode for saturation
         int saturation;       // Typically 0-255 or similar range
+        std::optional<int> hue;
+        std::optional<int> sharpness;
+        std::optional<int> antiFlicker;
         int whiteBalance;     // 0=Auto, 1=Daylight, 2=Fluorescent, etc.
         int whiteBalanceKelvin; // Manual Kelvin value (when whiteBalance==255)
         int focus;            // Manual focus position (0-100, -1 = auto)
@@ -71,9 +77,28 @@ public:
         std::string previewFormat; // Encoded as "widthxheight@fps" or "auto"
 
         std::array<PresetSlot, 3> presets;
+        std::array<PresetSlot, 3> portraitPresets;
+        struct ImagePreset {
+            bool defined = false;
+            std::string name;
+            bool hdrEnabled = false;
+            int fovMode = 0;
+            bool faceAE = false;
+            bool faceFocus = false;
+            int brightness = 50;
+            int contrast = 50;
+            int saturation = 50;
+            int whiteBalance = 0;
+            int whiteBalanceKelvin = 5000;
+        };
+        std::array<ImagePreset, 3> imagePresets{};
 
         // Application settings
+        bool globalShortcuts = false;
         bool startMinimized;  // Start application minimized to tray
+        int gimbalSpeed = 90;  // Reference speed for manual moves and position presets
+        bool invertGimbalX;
+        bool invertGimbalY;
         bool virtualCameraEnabled;
         std::string virtualCameraDevice;
         std::string virtualCameraResolution;

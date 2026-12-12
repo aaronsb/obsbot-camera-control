@@ -16,9 +16,9 @@
 #include "CameraPreviewWidget.h"
 #include "VideoEffectsWidget.h"
 
+class GlobalShortcuts;
 class PreviewWindow;
 class QSplitter;
-class QStackedWidget;
 class QTabWidget;
 class QFrame;
 class QWidget;
@@ -48,13 +48,13 @@ private slots:
     void onStateChanged(const CameraController::CameraState &state);
     void onCommandFailed(const QString &description, int errorCode);
     void updateStatus();
-    void onStateChangedSaveConfig();
     void onTogglePreview(bool enabled);
     void onDetachPreviewToggled(bool checked);
     void onPreviewStarted();
     void onPreviewFailed(const QString &error);
     void onPreviewFormatChanged(const QString &formatId);
-    void onPresetUpdated(int index, double pan, double tilt, double zoom, bool defined);
+    void onPresetUpdated(int index, double pan, double tilt, double zoom,
+                         bool defined, const QString &name);
     void onTrayIconActivated(QSystemTrayIcon::ActivationReason reason);
     void onShowHideAction();
     void onQuitAction();
@@ -80,6 +80,7 @@ private:
     void detachPreviewToWindow();
     void attachPreviewToPanel();
     void updatePreviewControls();
+    void setPreviewPanelVisible(bool visible);
     void updateStatusBanner(bool connected);
     QString currentVirtualCameraDevicePath() const;
     void updateVirtualCameraAvailability(const QString &devicePath);
@@ -95,6 +96,8 @@ private:
     struct DetectedCamera { QString label; QString devicePath; QString serial; };
     QList<DetectedCamera> m_detectedCameras;
     void populateCameraSelector();
+    bool m_portraitPresets = false;
+    void loadPositionPresets(bool portrait);
     bool m_isCameraSwitch {false};
 
     // UI
@@ -106,12 +109,12 @@ private:
     QLabel *m_deviceInfoLabel;
     QLabel *m_cameraWarningLabel;  // Warning for camera in use
     QLabel *m_statusLabel;
+    GlobalShortcuts *m_shortcuts;
     QCheckBox *m_startMinimizedCheckbox;
     QLabel *m_statusChip;
     QSplitter *m_splitter;
     QFrame *m_previewCard;
-    QStackedWidget *m_previewStack;
-    QLabel *m_previewPlaceholder;
+    QVBoxLayout *m_previewLayout;
     QFrame *m_controlCard;
     QTabWidget *m_tabWidget;
     QFrame *m_statusBanner;
@@ -133,16 +136,14 @@ private:
 
     // Status timer
     QTimer *m_statusTimer;
+    int m_pollTick;
 
     // Track preview state before minimize
     bool m_previewStateBeforeMinimize;
     bool m_previewDetached;
-    bool m_widthLocked;
-    int m_dockedMinWidth;
-    int m_previewCardMinWidth;
-    int m_previewCardMaxWidth;
-    QSize m_preDetachSize;
-    QList<int> m_preDetachSplitter;
+    QSize m_controlsSize;
+    QSize m_dockedSize;
+    int m_previewWidth = 900;
 
     // System tray
     QSystemTrayIcon *m_trayIcon;

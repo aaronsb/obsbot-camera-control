@@ -98,6 +98,20 @@ int V4l2Backend::getControl(uint32_t id)
     return result;
 }
 
+bool V4l2Backend::supportsAutoExposure() const
+{
+    // A menu can omit full auto even when its range and default include 0.
+    int fd = openDevice();
+    if (fd < 0)
+        return false;
+    v4l2_querymenu mode{};
+    mode.id = V4L2_CID_EXPOSURE_AUTO;
+    mode.index = V4L2_EXPOSURE_AUTO;
+    const bool supported = ioctl(fd, VIDIOC_QUERYMENU, &mode) == 0;
+    ::close(fd);
+    return supported;
+}
+
 bool V4l2Backend::setControl(uint32_t id, int value)
 {
     int fd = openDevice();
@@ -161,12 +175,14 @@ bool V4l2Backend::setZoomAbsolute(int value) { return setControl(V4L2_CID_ZOOM_A
 int V4l2Backend::getZoomAbsolute() { return getControl(V4L2_CID_ZOOM_ABSOLUTE); }
 V4l2Backend::ControlRange V4l2Backend::getZoomRange() { return queryRange(V4L2_CID_ZOOM_ABSOLUTE); }
 
-bool V4l2Backend::setAutoExposure(bool automatic)
-{
-    return setControl(V4L2_CID_EXPOSURE_AUTO, automatic ? V4L2_EXPOSURE_AUTO : V4L2_EXPOSURE_MANUAL);
+bool V4l2Backend::setGain(int value) { return setControl(V4L2_CID_GAIN, value); }
+int V4l2Backend::getGain() { return getControl(V4L2_CID_GAIN); }
+V4l2Backend::ControlRange V4l2Backend::getGainRange() { return queryRange(V4L2_CID_GAIN); }
+bool V4l2Backend::setBacklightCompensation(int value) { return setControl(V4L2_CID_BACKLIGHT_COMPENSATION, value); }
+int V4l2Backend::getBacklightCompensation() { return getControl(V4L2_CID_BACKLIGHT_COMPENSATION); }
+V4l2Backend::ControlRange V4l2Backend::getBacklightCompensationRange() {
+    return queryRange(V4L2_CID_BACKLIGHT_COMPENSATION);
 }
-
-bool V4l2Backend::setExposureAbsolute(int value) { return setControl(V4L2_CID_EXPOSURE_ABSOLUTE, value); }
 
 bool V4l2Backend::setAutoFocus(bool enabled) { return setControl(V4L2_CID_FOCUS_AUTO, enabled ? 1 : 0); }
 bool V4l2Backend::getAutoFocus() { return getControl(V4L2_CID_FOCUS_AUTO) == 1; }

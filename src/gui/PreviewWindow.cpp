@@ -53,9 +53,6 @@ CameraPreviewWidget *PreviewWindow::takePreviewWidget()
         m_previewWidget->setParent(nullptr);
         m_previewWidget = nullptr;
     }
-    if (widget) {
-        widget->show();
-    }
     return widget;
 }
 

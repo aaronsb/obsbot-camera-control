@@ -1,5 +1,6 @@
 #include "Config.h"
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <iostream>
 #include <cstdlib>
@@ -20,6 +21,7 @@ Config::~Config()
 
 void Config::setDefaults()
 {
+    m_settings.imagePresets = {};
     m_settings.faceTracking = false;  // Default to off for safety
     m_settings.hdr = false;
     m_settings.fov = 0;               // Wide
@@ -34,6 +36,7 @@ void Config::setDefaults()
     m_settings.aiSubMode = 0;         // AiSubModeNormal
     m_settings.autoZoom = false;
     m_settings.trackSpeed = 2;        // AiTrackSpeedStandard
+    m_settings.trackingStyle = 0;      // AiVTrackStandard
 
     // Image controls - use auto mode by default
     m_settings.brightnessAuto = true;
@@ -42,6 +45,9 @@ void Config::setDefaults()
     m_settings.contrast = 128;
     m_settings.saturationAuto = true;
     m_settings.saturation = 128;
+    m_settings.hue.reset();
+    m_settings.sharpness.reset();
+    m_settings.antiFlicker.reset();
     m_settings.whiteBalance = 0;      // Auto
     m_settings.whiteBalanceKelvin = 5000;
     m_settings.focus = -1;            // Auto focus
@@ -54,13 +60,20 @@ void Config::setDefaults()
 
     for (auto &preset : m_settings.presets) {
         preset.defined = false;
+        preset.name.clear();
         preset.pan = 0.0;
         preset.tilt = 0.0;
         preset.zoom = 1.0;
     }
 
+    m_settings.portraitPresets = m_settings.presets;
+
     // Application settings
+    m_settings.globalShortcuts = false;
     m_settings.startMinimized = false;
+    m_settings.gimbalSpeed = 90;
+    m_settings.invertGimbalX = false;
+    m_settings.invertGimbalY = false;
     m_settings.virtualCameraEnabled = false;
     m_settings.virtualCameraDevice = "/dev/video42";
     m_settings.virtualCameraResolution = "match";
@@ -143,7 +156,8 @@ bool Config::load(std::vector<ValidationError> &errors)
 
         // Remove inline comments from value
         size_t comment = value.find('#');
-        if (comment != std::string::npos) {
+        if (comment != std::string::npos && key.rfind("image_preset", 0) != 0
+                && key.find("_name") == std::string::npos) {
             value = value.substr(0, comment);
             value.erase(value.find_last_not_of(" \t\r\n") + 1);
         }
@@ -179,10 +193,19 @@ bool Config::load(std::vector<ValidationError> &errors)
     }
 
     const std::unordered_set<std::string> optionalKeys = {
+        "image_preset1", "image_preset2", "image_preset3",
+        "global_shortcuts",
         "ai_mode",
         "ai_sub_mode",
         "auto_zoom",
         "track_speed",
+        "tracking_style",
+        "hue",
+        "sharpness",
+        "anti_flicker",
+        "hue_override",
+        "sharpness_override",
+        "anti_flicker_override",
         "audio_auto_gain",
         "preview_format",
         "virtual_camera_enabled",
@@ -190,10 +213,14 @@ bool Config::load(std::vector<ValidationError> &errors)
         "virtual_camera_resolution",
         "white_balance_kelvin",
         "focus",
-        "snapshot_directory"
+        "snapshot_directory",
+        "gimbal_speed",
+        "invert_gimbal_x",
+        "invert_gimbal_y"
     };
 
-    auto isPresetKey = [](const std::string &key) -> bool {
+    auto isPresetKey = [](std::string key) -> bool {
+        if (key.rfind("portrait_", 0) == 0) key.erase(0, 9);
         if (key.rfind("preset", 0) != 0 || key.size() < 10) {
             return false;
         }
@@ -210,6 +237,7 @@ bool Config::load(std::vector<ValidationError> &errors)
         const std::string suffix = key.substr(8);
         static const std::unordered_set<std::string> presetSuffixes = {
             "defined",
+            "name",
             "pan",
             "tilt",
             "zoom"
@@ -265,9 +293,29 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
     };
 
     for (int i = 0; i < 3; ++i) {
-        std::string base = "preset" + std::to_string(i + 1) + "_";
+        if (key == "image_preset" + std::to_string(i + 1)) {
+            CameraSettings::ImagePreset p;
+            std::istringstream input(value);
+            auto validLevel = [](int v) { return v >= 0 && v <= 255; };
+            if (!(input >> p.hdrEnabled >> p.fovMode >> p.faceAE >> p.faceFocus
+                        >> p.brightness >> p.contrast >> p.saturation
+                        >> p.whiteBalance >> p.whiteBalanceKelvin >> std::quoted(p.name))
+                    || !(input >> std::ws).eof() || p.fovMode < 0 || p.fovMode > 3
+                    || !validLevel(p.brightness) || !validLevel(p.contrast)
+                    || !validLevel(p.saturation) || !validLevel(p.whiteBalance)
+                    || p.whiteBalanceKelvin < 0 || p.whiteBalanceKelvin > 10000) {
+                addError(InvalidValue, "Invalid image preset " + key);
+                return false;
+            }
+            p.defined = true;
+            m_settings.imagePresets[i] = p;
+            return true;
+        }
+        const bool portrait = key.rfind("portrait_preset", 0) == 0;
+        const std::string base = (portrait ? "portrait_preset" : "preset")
+            + std::to_string(i + 1) + "_";
         if (key.rfind(base, 0) == 0) {
-            auto &preset = m_settings.presets[static_cast<size_t>(i)];
+            auto &preset = portrait ? m_settings.portraitPresets[i] : m_settings.presets[i];
             std::string suffix = key.substr(base.size());
 
             if (suffix == "defined") {
@@ -275,6 +323,9 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
                     addError(InvalidValue, base + "defined must be true/false or enabled/disabled");
                     return false;
                 }
+                return true;
+            } else if (suffix == "name") {
+                preset.name = value;
                 return true;
             } else if (suffix == "pan") {
                 try {
@@ -430,6 +481,18 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
             addError(InvalidValue, "track_speed must be an integer between 0 and 5");
             return false;
         }
+    } else if (key == "tracking_style") {
+        try {
+            int style = std::stoi(value);
+            if (style < 0 || style > 2) {
+                addError(InvalidValue, "tracking_style must be between 0 and 2");
+                return false;
+            }
+            m_settings.trackingStyle = style;
+        } catch (...) {
+            addError(InvalidValue, "tracking_style must be an integer between 0 and 2");
+            return false;
+        }
     } else if (key == "brightness_auto") {
         if (!parseBool(value, m_settings.brightnessAuto)) {
             addError(InvalidValue, "brightness_auto must be true/false or enabled/disabled");
@@ -488,6 +551,25 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
             }
         } catch (...) {
             addError(InvalidValue, "saturation must be an integer between 0 and 255");
+            return false;
+        }
+    } else if (key == "hue" || key == "sharpness" || key == "anti_flicker") {
+        // Earlier builds saved these keys even when the user never touched
+        // the controls. Only explicit overrides are safe to replay.
+        return true;
+    } else if (key == "hue_override" || key == "sharpness_override" || key == "anti_flicker_override") {
+        try {
+            int parsed = std::stoi(value);
+            const int maximum = key == "anti_flicker_override" ? 3 : 100;
+            if (parsed < 0 || parsed > maximum) {
+                addError(InvalidValue, key + " is out of range");
+                return false;
+            }
+            if (key == "hue_override") m_settings.hue = parsed;
+            else if (key == "sharpness_override") m_settings.sharpness = parsed;
+            else m_settings.antiFlicker = parsed;
+        } catch (...) {
+            addError(InvalidValue, key + " must be an integer");
             return false;
         }
     } else if (key == "white_balance") {
@@ -550,9 +632,32 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
         }
     } else if (key == "preview_format") {
         m_settings.previewFormat = value;
+    } else if (key == "global_shortcuts") {
+        if (!parseBool(value, m_settings.globalShortcuts)) {
+            addError(InvalidValue, "global_shortcuts must be true/false or enabled/disabled");
+            return false;
+        }
     } else if (key == "start_minimized") {
         if (!parseBool(value, m_settings.startMinimized)) {
             addError(InvalidValue, "start_minimized must be true/false or enabled/disabled");
+            return false;
+        }
+    } else if (key == "gimbal_speed") {
+        std::istringstream input(value);
+        int speed;
+        if (!(input >> speed) || !(input >> std::ws).eof() || speed < 1 || speed > 90) {
+            addError(InvalidValue, "gimbal_speed must be an integer from 1 to 90");
+            return false;
+        }
+        m_settings.gimbalSpeed = speed;
+    } else if (key == "invert_gimbal_x") {
+        if (!parseBool(value, m_settings.invertGimbalX)) {
+            addError(InvalidValue, "invert_gimbal_x must be true/false or enabled/disabled");
+            return false;
+        }
+    } else if (key == "invert_gimbal_y") {
+        if (!parseBool(value, m_settings.invertGimbalY)) {
+            addError(InvalidValue, "invert_gimbal_y must be true/false or enabled/disabled");
             return false;
         }
     } else if (key == "virtual_camera_enabled") {
@@ -645,25 +750,33 @@ bool Config::validateSettings(std::vector<ValidationError> &errors)
         addError("track_speed out of range (must be 0-5)");
     }
 
+    if (m_settings.trackingStyle < 0 || m_settings.trackingStyle > 2) {
+        addError("tracking_style out of range (must be 0-2)");
+    }
+
     if (m_settings.whiteBalance == 255) {
         if (m_settings.whiteBalanceKelvin != -1 && (m_settings.whiteBalanceKelvin < 2000 || m_settings.whiteBalanceKelvin > 10000)) {
             addError("white_balance_kelvin out of range (must be 2000-10000)");
         }
     }
 
-    for (size_t i = 0; i < m_settings.presets.size(); ++i) {
-        const auto &preset = m_settings.presets[i];
-        if (!preset.defined) {
-            continue;
-        }
-        if (preset.pan < -1.0 || preset.pan > 1.0) {
-            addError("preset" + std::to_string(i + 1) + "_pan out of range (must be -1.0 to 1.0)");
-        }
-        if (preset.tilt < -1.0 || preset.tilt > 1.0) {
-            addError("preset" + std::to_string(i + 1) + "_tilt out of range (must be -1.0 to 1.0)");
-        }
-        if (preset.zoom < 1.0 || preset.zoom > 2.0) {
-            addError("preset" + std::to_string(i + 1) + "_zoom out of range (must be 1.0 to 2.0)");
+    for (bool portrait : {false, true}) {
+        const auto &bank = portrait ? m_settings.portraitPresets : m_settings.presets;
+        const std::string prefix = portrait ? "portrait_preset" : "preset";
+        for (size_t i = 0; i < bank.size(); ++i) {
+            const auto &preset = bank[i];
+            if (!preset.defined) {
+                continue;
+            }
+            if (preset.pan < -1.0 || preset.pan > 1.0) {
+                addError(prefix + std::to_string(i + 1) + "_pan out of range (must be -1.0 to 1.0)");
+            }
+            if (preset.tilt < -1.0 || preset.tilt > 1.0) {
+                addError(prefix + std::to_string(i + 1) + "_tilt out of range (must be -1.0 to 1.0)");
+            }
+            if (preset.zoom < 1.0 || preset.zoom > 2.0) {
+                addError(prefix + std::to_string(i + 1) + "_zoom out of range (must be 1.0 to 2.0)");
+            }
         }
     }
 
@@ -727,7 +840,7 @@ bool Config::save()
     file << "#\n";
     file << "# Boolean values: true/false or enabled/disabled\n";
     file << "# FOV values: wide/medium/narrow or 0/1/2\n";
-    file << "# Numeric ranges: zoom (1.0-2.0), pan/tilt (-1.0 to 1.0)\n";
+    file << "# Numeric ranges: normalized SDK zoom (1.0-2.0), pan/tilt (-1.0 to 1.0)\n";
     file << "\n";
 
     file << "# Enable automatic face tracking\n";
@@ -767,6 +880,9 @@ bool Config::save()
     file << "# Tracking Speed (0=Lazy,1=Slow,2=Standard,3=Fast,4=Crazy,5=Auto)\n";
     file << "track_speed=" << m_settings.trackSpeed << "\n\n";
 
+    file << "# Tiny tracking style (0=Standard,1=Headroom,2=Motion)\n";
+    file << "tracking_style=" << m_settings.trackingStyle << "\n\n";
+
     // Image controls
     file << "# Brightness Auto Mode (when enabled, brightness slider is read-only)\n";
     file << "brightness_auto=" << (m_settings.brightnessAuto ? "enabled" : "disabled") << "\n";
@@ -782,6 +898,14 @@ bool Config::save()
     file << "saturation_auto=" << (m_settings.saturationAuto ? "enabled" : "disabled") << "\n";
     file << "# Saturation (0-255, default 128)\n";
     file << "saturation=" << m_settings.saturation << "\n\n";
+
+    file << "# Optional image overrides. Omit to keep the camera setting.\n";
+    if (m_settings.hue)
+        file << "hue_override=" << *m_settings.hue << "\n";
+    if (m_settings.sharpness)
+        file << "sharpness_override=" << *m_settings.sharpness << "\n";
+    if (m_settings.antiFlicker)
+        file << "anti_flicker_override=" << *m_settings.antiFlicker << "\n";
 
     file << "# White Balance (auto/daylight/fluorescent/tungsten/flash/fine/cloudy/shade)\n";
     std::string wbStr;
@@ -804,13 +928,28 @@ bool Config::save()
     file << "# Manual focus position (0-100, -1 = auto)\n";
     file << "focus=" << m_settings.focus << "\n\n";
 
-    for (size_t i = 0; i < m_settings.presets.size(); ++i) {
-        const auto &preset = m_settings.presets[i];
-        file << "# PTZ Preset " << (i + 1) << "\n";
-        file << "preset" << (i + 1) << "_defined=" << (preset.defined ? "enabled" : "disabled") << "\n";
-        file << "preset" << (i + 1) << "_pan=" << preset.pan << "\n";
-        file << "preset" << (i + 1) << "_tilt=" << preset.tilt << "\n";
-        file << "preset" << (i + 1) << "_zoom=" << preset.zoom << "\n\n";
+    for (bool portrait : {false, true}) {
+        const auto &bank = portrait ? m_settings.portraitPresets : m_settings.presets;
+        const std::string prefix = portrait ? "portrait_preset" : "preset";
+        for (size_t i = 0; i < bank.size(); ++i) {
+            const auto &preset = bank[i];
+            file << (portrait ? "# Portrait preset " : "# PTZ preset ") << (i + 1) << "\n";
+            file << prefix << (i + 1) << "_defined=" << (preset.defined ? "enabled" : "disabled") << "\n";
+            file << prefix << (i + 1) << "_name=" << preset.name << "\n";
+            file << prefix << (i + 1) << "_pan=" << preset.pan << "\n";
+            file << prefix << (i + 1) << "_tilt=" << preset.tilt << "\n";
+            file << prefix << (i + 1) << "_zoom=" << preset.zoom << "\n\n";
+        }
+    }
+
+    file << "# Image presets: HDR FOV face-AE face-focus brightness contrast saturation WB Kelvin name\n";
+    for (size_t i = 0; i < m_settings.imagePresets.size(); ++i) {
+        const auto &p = m_settings.imagePresets[i];
+        if (!p.defined) continue;
+        file << "image_preset" << (i + 1) << "=" << p.hdrEnabled << " " << p.fovMode
+             << " " << p.faceAE << " " << p.faceFocus << " " << p.brightness
+             << " " << p.contrast << " " << p.saturation << " " << p.whiteBalance
+             << " " << p.whiteBalanceKelvin << " " << std::quoted(p.name) << "\n";
     }
 
     file << "# Audio auto gain control\n";
@@ -822,6 +961,10 @@ bool Config::save()
     file << "# Application Settings\n";
     file << "# Start application minimized to system tray\n";
     file << "start_minimized=" << (m_settings.startMinimized ? "enabled" : "disabled") << "\n";
+    file << "global_shortcuts=" << (m_settings.globalShortcuts ? "enabled" : "disabled") << "\n";
+    file << "gimbal_speed=" << m_settings.gimbalSpeed << "\n";
+    file << "invert_gimbal_x=" << (m_settings.invertGimbalX ? "enabled" : "disabled") << "\n";
+    file << "invert_gimbal_y=" << (m_settings.invertGimbalY ? "enabled" : "disabled") << "\n";
 
     file << "\n# Virtual camera output\n";
     file << "virtual_camera_enabled=" << (m_settings.virtualCameraEnabled ? "enabled" : "disabled") << "\n";

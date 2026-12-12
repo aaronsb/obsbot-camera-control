@@ -1,11 +1,14 @@
 #include "VideoEffectsWidget.h"
 
+#include <algorithm>
 #include <QCheckBox>
 #include <QColorDialog>
+#include <QFont>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLocale>
 #include <QPushButton>
 #include <QSlider>
 #include <QVBoxLayout>
@@ -52,19 +55,26 @@ VideoEffectsWidget::VideoEffectsWidget(QWidget *parent)
     , m_highlightColorButton(nullptr)
 {
     auto *rootLayout = new QVBoxLayout(this);
-    rootLayout->setContentsMargins(12, 12, 12, 12);
+    rootLayout->setContentsMargins(12, 8, 12, 12);
     rootLayout->setSpacing(12);
 
-    QLabel *infoLabel = new QLabel(tr("Creative adjustments are applied in software and do not change the camera's onboard settings."), this);
+    QLabel *infoLabel = new QLabel(
+        tr("Effects are applied only to the preview, snapshots, and virtual camera. "
+           "They do not change the physical camera output."),
+        this);
     infoLabel->setWordWrap(true);
-    infoLabel->setStyleSheet("color: palette(mid); font-size: 11px;");
+    QFont infoFont = infoLabel->font();
+    infoFont.setPointSizeF(std::max(1.0, infoFont.pointSizeF() - 1.0));
+    infoLabel->setFont(infoFont);
     rootLayout->addWidget(infoLabel);
 
     auto addSlider = [&](QVBoxLayout *groupLayout, const QString &label, float min, float max, float initial, std::function<void(float)> setter) {
         QSlider *slider = createSlider(this);
         slider->setValue(sliderPositionForRange(initial, min, max));
         bindSlider(slider, min, max, std::move(setter), initial);
-        groupLayout->addWidget(createLabeledSlider(label, slider));
+        auto *row = createLabeledSlider(label, slider);
+        groupLayout->addWidget(row);
+        return row;
     };
 
     // Tone adjustments
@@ -79,10 +89,20 @@ VideoEffectsWidget::VideoEffectsWidget(QWidget *parent)
         m_settings.contrast = v;
         emitSettingsChanged();
     });
-    addSlider(toneLayout, tr("Exposure"), -2.0f, 2.0f, m_settings.exposure, [this](float v) {
+    auto *exposureRow = addSlider(toneLayout, tr("Exposure"), -2.0f, 2.0f, m_settings.exposure, [this](float v) {
         m_settings.exposure = v;
         emitSettingsChanged();
     });
+    auto *exposureValue = new QLabel(exposureRow);
+    exposureValue->setMinimumWidth(exposureValue->fontMetrics().horizontalAdvance("+2.00 EV"));
+    exposureRow->layout()->addWidget(exposureValue);
+    auto showExposure = [this, exposureValue]() {
+        const float ev = m_settings.exposure;
+        exposureValue->setText(tr("%1 EV").arg((ev > 0 ? QStringLiteral("+") : QString())
+                                               + locale().toString(ev, 'f', 2)));
+    };
+    connect(this, &VideoEffectsWidget::effectsChanged, this, showExposure);
+    showExposure();
     addSlider(toneLayout, tr("Highlights"), -0.5f, 0.5f, m_settings.highlights, [this](float v) {
         m_settings.highlights = v;
         emitSettingsChanged();
@@ -194,7 +214,9 @@ VideoEffectsWidget::VideoEffectsWidget(QWidget *parent)
     QVBoxLayout *orientationLayout = new QVBoxLayout(orientationGroup);
     orientationLayout->setSpacing(6);
 
-    m_horizontalFlipCheckBox = new QCheckBox(tr("Mirror (horizontal flip)"), orientationGroup);
+    m_horizontalFlipCheckBox = new QCheckBox(tr("Mirror"), orientationGroup);
+    m_horizontalFlipCheckBox->setToolTip(tr("Flip the preview and virtual camera output. "
+                                            "Enabling both mirror options cancels the effect here."));
     m_horizontalFlipCheckBox->setChecked(m_settings.horizontalFlip);
     connect(m_horizontalFlipCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
         m_settings.horizontalFlip = checked;

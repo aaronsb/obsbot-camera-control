@@ -30,6 +30,7 @@ public:
     int getControl(uint32_t id);
     bool setControl(uint32_t id, int value);
     ControlRange queryRange(uint32_t id);
+    bool supportsAutoExposure() const;
 
     bool setBrightness(int value);
     int getBrightness();
@@ -61,8 +62,12 @@ public:
     int getZoomAbsolute();
     ControlRange getZoomRange();
 
-    bool setAutoExposure(bool automatic);
-    bool setExposureAbsolute(int value);
+    bool setGain(int value);
+    int getGain();
+    ControlRange getGainRange();
+    bool setBacklightCompensation(int value);
+    int getBacklightCompensation();
+    ControlRange getBacklightCompensationRange();
 
     bool setAutoFocus(bool enabled);
     bool getAutoFocus();

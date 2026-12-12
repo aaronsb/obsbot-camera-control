@@ -145,7 +145,8 @@ The build script automatically:
 5. Settings auto-save to `~/.config/obsbot-control/settings.conf`
 
 ### Camera Preview
-- Click **"Show Camera Preview"** to enable live preview
+- The app opens with controls only. Click **Start Preview** to show the preview panel. **Stop Preview** returns the window to its controls-only size.
+- The app remembers the controls-only, docked and pop-out window sizes and the preview divider position in `~/.config/obsbot-control/window.ini`.
 - If another app is using the camera, you'll see a warning with the process name
 - Close the blocking application and try again
 - Preview automatically disabled when window is hidden/minimized
@@ -165,6 +166,20 @@ The build script automatically:
 ### Model-Specific Extras
 - OBSBOT Tiny 2 family cameras expose additional controls (voice command toggles, LED brightness, microphone pickup distance) through the SDK.
 - The desktop app keeps these switches hidden so other models don’t surface unusable options. Advanced users can experiment via the CLI/SDK if needed.
+
+### Tiny 4K controls
+- **Image → Exposure** offers **Enable Auto Exposure** only when the Linux driver lists full auto as a selectable mode. **Auto Exposure On** means the SDK reports it active. Some Tiny 4K devices list only manual and shutter priority. The app avoids switching to either mode and keeps **Face-based Auto Exposure** available separately.
+- **Settings → Gimbal Control → Movement speed** sets the reference speed for manual pan and tilt and preset recalls. The default is 90°/s. AI tracking uses its own settings.
+- **Console → Reset Gimbal** centers the camera. Turn off AI tracking first.
+- **Console → Set Initial Position** saves the current camera angle and zoom for startup after confirmation.
+- **More → Gestures** lets you set the gesture zoom factor from 1× to 4× when the SDK supports it. The gesture setting is independent of the current zoom.
+- **Image → Exposure → Backlight** adjusts the camera's UVC backlight compensation. Its effect depends on camera firmware and lighting.
+- **FX → Tone → Exposure** adjusts exposure in EV for the preview, snapshots and virtual camera. Select the virtual camera in other apps to see this adjustment.
+
+### Global shortcuts
+Enable **Settings → Global Shortcuts** to ask the desktop to assign shortcuts. The suggested bindings are **Ctrl+Alt+1**, **Ctrl+Alt+2**, and **Ctrl+Alt+3** for saved position presets and **Ctrl+Alt+G** for AI tracking. Empty slots are ignored.
+
+The Settings tab shows the bindings returned by the desktop. Shortcuts work while the app is running, including in the tray, and require the XDG GlobalShortcuts portal.
 
 ### System Tray
 - Click **X** button to minimize to tray (doesn't quit)

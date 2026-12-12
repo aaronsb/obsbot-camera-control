@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "GlobalShortcuts.h"
 #include "PreviewWindow.h"
 #include "VirtualCameraStreamer.h"
 
@@ -20,7 +21,8 @@
 #include <QStyle>
 #include <QScrollArea>
 #include <QSplitter>
-#include <QStackedWidget>
+#include <QScreen>
+#include <QSettings>
 #include <QTabWidget>
 #include <QSpacerItem>
 #include <QSizePolicy>
@@ -33,6 +35,7 @@
 #include <QClipboard>
 #include <QDateTime>
 #include <QDir>
+#include <QFormLayout>
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -140,16 +143,25 @@ QString modprobeCommandForDevice(const QString &devicePath)
         .arg(videoNr);
 }
 
+QString windowSettingsPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+        + QStringLiteral("/obsbot-control/window.ini");
+}
+
+QSize normalSize(const QWidget *widget)
+{
+    if (!widget->isMaximized() && !widget->isFullScreen()) return widget->size();
+    const QSize normal = widget->normalGeometry().size();
+    return normal.isEmpty() ? widget->size() : normal;
+}
+
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , m_previewStateBeforeMinimize(false)
     , m_previewDetached(false)
-    , m_widthLocked(false)
-    , m_dockedMinWidth(0)
-    , m_previewCardMinWidth(0)
-    , m_previewCardMaxWidth(QWIDGETSIZE_MAX)
     , m_virtualCameraCheckbox(nullptr)
     , m_virtualCameraDeviceEdit(nullptr)
     , m_virtualCameraResolutionCombo(nullptr)
@@ -161,6 +173,7 @@ MainWindow::MainWindow(QWidget *parent)
     , m_snapshotToClipboard(false)
     , m_virtualCameraErrorNotified(false)
     , m_virtualCameraAvailable(false)
+    , m_pollTick(3)
 {
     setWindowTitle("OBSBOT Control");
     setWindowIcon(QIcon(":/icons/camera.svg"));
@@ -210,15 +223,20 @@ MainWindow::MainWindow(QWidget *parent)
     // Update status periodically
     m_statusTimer = new QTimer(this);
     connect(m_statusTimer, &QTimer::timeout, this, &MainWindow::updateStatus);
-    m_statusTimer->start(2000);
+    m_statusTimer->start(500);
 }
 
 MainWindow::~MainWindow()
 {
+    QSettings settings(windowSettingsPath(), QSettings::IniFormat);
+    const bool docked = !m_previewCard->isHidden();
+    settings.setValue("controlsSize", docked ? m_controlsSize : normalSize(this));
+    settings.setValue("dockedSize", docked ? normalSize(this) : m_dockedSize);
+    settings.setValue("previewWidth", docked ? m_previewCard->width() : m_previewWidth);
+    settings.setValue("popOutSize", normalSize(m_previewWindow));
+
     // Save config on exit
-    if (m_controller->isConnected()) {
-        m_controller->saveConfig();
-    }
+    m_controller->saveCameraSettings();
 }
 
 bool MainWindow::isStartingMinimized() const
@@ -244,43 +262,37 @@ void MainWindow::setupUI()
     m_previewCard = new QFrame(m_splitter);
     m_previewCard->setObjectName("previewCard");
     m_previewCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    m_previewCard->setMinimumWidth(520);
-    QVBoxLayout *previewLayout = new QVBoxLayout(m_previewCard);
-    previewLayout->setContentsMargins(16, 16, 16, 16);
-    previewLayout->setSpacing(12);
+    m_previewLayout = new QVBoxLayout(m_previewCard);
+    m_previewLayout->setContentsMargins(16, 16, 16, 16);
+    m_previewLayout->setSpacing(12);
 
-    QHBoxLayout *previewHeader = new QHBoxLayout();
+    auto *previewHeader = new QFormLayout();
     previewHeader->setContentsMargins(0, 0, 0, 0);
     previewHeader->setSpacing(8);
-
-    QLabel *previewTitle = new QLabel(tr("Live Preview"), m_previewCard);
-    previewTitle->setObjectName("previewTitle");
-    previewHeader->addWidget(previewTitle);
-    previewHeader->addStretch();
+    previewHeader->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    previewHeader->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto *previewActions = new QHBoxLayout();
+    previewActions->addStretch();
 
     m_snapshotButton = new QPushButton(tr("Snapshot"), m_previewCard);
     m_snapshotButton->setObjectName("snapshotButton");
     m_snapshotButton->setEnabled(false);
-    previewHeader->addWidget(m_snapshotButton);
+    previewActions->addWidget(m_snapshotButton);
 
     m_copyClipboardButton = new QPushButton(tr("Copy"), m_previewCard);
     m_copyClipboardButton->setObjectName("copyClipboardButton");
     m_copyClipboardButton->setToolTip(tr("Copy current frame to clipboard"));
     m_copyClipboardButton->setEnabled(false);
-    previewHeader->addWidget(m_copyClipboardButton);
+    previewActions->addWidget(m_copyClipboardButton);
 
-    m_detachPreviewButton = new QPushButton(tr("Pop Out Preview"), m_previewCard);
+    m_detachPreviewButton = new QPushButton(tr("Pop Out"), m_previewCard);
     m_detachPreviewButton->setObjectName("detachButton");
     m_detachPreviewButton->setCheckable(true);
     m_detachPreviewButton->setEnabled(false);
     connect(m_detachPreviewButton, &QPushButton::toggled,
             this, &MainWindow::onDetachPreviewToggled);
-    previewHeader->addWidget(m_detachPreviewButton);
-    previewLayout->addLayout(previewHeader);
-
-    m_previewStack = new QStackedWidget(m_previewCard);
-    m_previewStack->setObjectName("previewStack");
-    previewLayout->addWidget(m_previewStack, 1);
+    previewActions->addWidget(m_detachPreviewButton);
+    m_previewLayout->addLayout(previewHeader);
 
     m_previewWidget = new CameraPreviewWidget();
     m_previewWidget->setVirtualCameraStreamer(m_virtualCameraStreamer);
@@ -290,43 +302,28 @@ void MainWindow::setupUI()
     // Move the preview widget's control row into the header for compact layout
     QWidget *controlRow = m_previewWidget->findChild<QWidget*>("controlRow");
     if (controlRow) {
-        // Insert after the title and spacing, before the stretch
-        previewHeader->insertWidget(2, controlRow);
-        previewHeader->insertSpacing(2, 16);
+        previewHeader->addRow(controlRow, previewActions);
+    } else {
+        previewHeader->addRow(previewActions);
     }
 
-    m_previewStack->addWidget(m_previewWidget);
+    m_previewLayout->addWidget(m_previewWidget, 1);
+    m_previewCard->hide();
 
-    m_previewPlaceholder = new QLabel(tr("Preview not active.\nUse \"Start Preview\" to view the camera."), m_previewCard);
-    m_previewPlaceholder->setObjectName("previewPlaceholder");
-    m_previewPlaceholder->setAlignment(Qt::AlignCenter);
-    m_previewPlaceholder->setWordWrap(true);
-    m_previewPlaceholder->setMinimumHeight(240);
-    m_previewStack->addWidget(m_previewPlaceholder);
-    m_previewStack->setCurrentWidget(m_previewPlaceholder);
-
-    // Control column (scrollable so window can be smaller)
+    // Control column: status and tab bar stay fixed; each tab scrolls itself.
     m_controlCard = new QFrame(m_splitter);
     m_controlCard->setObjectName("controlCard");
     m_controlCard->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    m_controlCard->setMinimumWidth(340);
 
     QVBoxLayout *controlLayout = new QVBoxLayout(m_controlCard);
     controlLayout->setContentsMargins(0, 0, 0, 0);
     controlLayout->setSpacing(0);
 
-    QScrollArea *controlScroll = new QScrollArea(m_controlCard);
-    controlScroll->setObjectName("controlScroll");
-    controlScroll->setWidgetResizable(true);
-    controlScroll->setFrameShape(QFrame::NoFrame);
-    controlScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    controlScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-
-    QWidget *scrollContent = new QWidget(controlScroll);
+    QWidget *scrollContent = new QWidget(m_controlCard);
     scrollContent->setMinimumWidth(0);  // allow shrinking to viewport so content is not clipped
     QVBoxLayout *scrollLayout = new QVBoxLayout(scrollContent);
     scrollLayout->setContentsMargins(18, 20, 18, 20);
-    scrollLayout->setSpacing(18);
+    scrollLayout->setSpacing(12);
 
     m_statusBanner = new QFrame(scrollContent);
     m_statusBanner->setObjectName("statusBanner");
@@ -335,25 +332,61 @@ void MainWindow::setupUI()
     statusLayout->setContentsMargins(16, 18, 16, 16);
     statusLayout->setSpacing(10);
 
-    QHBoxLayout *statusHeader = new QHBoxLayout();
-    statusHeader->setContentsMargins(0, 0, 0, 0);
-    statusHeader->setSpacing(10);
-    m_statusChip = new QLabel(tr("Camera • Offline"), m_statusBanner);
-    m_statusChip->setObjectName("statusChip");
-    statusHeader->addWidget(m_statusChip);
-    statusHeader->addStretch();
-    statusLayout->addLayout(statusHeader);
+    QHBoxLayout *statusMainLayout = new QHBoxLayout();
+    statusMainLayout->setContentsMargins(0, 0, 0, 0);
+    statusMainLayout->setSpacing(10);
 
-    m_deviceInfoLabel = new QLabel(tr("Connecting to camera..."), m_statusBanner);
+    m_statusChip = new QLabel(m_statusBanner);
+    m_statusChip->setObjectName("statusChip");
+    m_statusChip->setFixedSize(12, 12);
+    statusMainLayout->addWidget(m_statusChip, 0, Qt::AlignVCenter);
+
+    m_deviceInfoLabel = new QLabel(tr("Connecting…"), m_statusBanner);
     m_deviceInfoLabel->setObjectName("deviceInfoLabel");
     m_deviceInfoLabel->setWordWrap(true);
-    statusLayout->addWidget(m_deviceInfoLabel);
+    statusMainLayout->addWidget(m_deviceInfoLabel, 1);
+
+    QWidget *actionRow = new QWidget(m_statusBanner);
+    actionRow->setObjectName("actionRow");
+    QHBoxLayout *actionLayout = new QHBoxLayout(actionRow);
+    actionLayout->setContentsMargins(0, 0, 0, 0);
+    actionLayout->setSpacing(14);
+
+    m_previewToggleButton = new QPushButton(tr("Start Preview"), actionRow);
+    m_previewToggleButton->setObjectName("primaryAction");
+    m_previewToggleButton->setCheckable(true);
+    connect(m_previewToggleButton, &QPushButton::toggled,
+            this, &MainWindow::onTogglePreview);
+    actionLayout->addWidget(m_previewToggleButton, 1);
+
+    m_reconnectButton = new QPushButton(tr("Reconnect"), actionRow);
+    m_reconnectButton->setObjectName("secondaryAction");
+    connect(m_reconnectButton, &QPushButton::clicked, this, [this]() {
+        m_controller->disconnectFromCamera();
+        m_deviceInfoLabel->setText(tr("Connecting…"));
+        m_statusLabel->setText(tr("Status: Connecting..."));
+        updateStatusBanner(false);
+        // Let Qt paint the connecting state before SDK discovery starts. If
+        // the SDK already has the camera cached, connectToCamera() can emit
+        // cameraConnected synchronously and otherwise skip this visible state.
+        QTimer::singleShot(100, this, [this]() {
+            m_controller->connectToCamera();
+        });
+    });
+    actionLayout->addWidget(m_reconnectButton);
+    statusMainLayout->addWidget(actionRow, 0, Qt::AlignVCenter);
+    statusLayout->addLayout(statusMainLayout);
 
     m_cameraWarningLabel = new QLabel(QString(), m_statusBanner);
     m_cameraWarningLabel->setObjectName("warningLabel");
     m_cameraWarningLabel->setWordWrap(true);
     m_cameraWarningLabel->setVisible(false);
     statusLayout->addWidget(m_cameraWarningLabel);
+
+    m_statusLabel = new QLabel(tr("Status: Initializing..."), m_statusBanner);
+    m_statusLabel->setObjectName("footerStatus");
+    m_statusLabel->setWordWrap(true);
+    statusLayout->addWidget(m_statusLabel);
 
     scrollLayout->addWidget(m_statusBanner);
 
@@ -380,63 +413,75 @@ void MainWindow::setupUI()
     }
     populateCameraSelector();
 
-    QWidget *actionRow = new QWidget(scrollContent);
-    actionRow->setObjectName("actionRow");
-    QHBoxLayout *actionLayout = new QHBoxLayout(actionRow);
-    actionLayout->setContentsMargins(0, 0, 0, 0);
-    actionLayout->setSpacing(14);
-
-    m_previewToggleButton = new QPushButton(tr("Start Preview"), actionRow);
-    m_previewToggleButton->setObjectName("primaryAction");
-    m_previewToggleButton->setCheckable(true);
-    connect(m_previewToggleButton, &QPushButton::toggled,
-            this, &MainWindow::onTogglePreview);
-    actionLayout->addWidget(m_previewToggleButton, 1);
-
-    m_reconnectButton = new QPushButton(tr("Reconnect"), actionRow);
-    m_reconnectButton->setObjectName("secondaryAction");
-    connect(m_reconnectButton, &QPushButton::clicked, this, [this]() {
-        m_controller->disconnectFromCamera();
-        m_controller->connectToCamera();
-    });
-    actionLayout->addWidget(m_reconnectButton);
-
-    scrollLayout->addWidget(actionRow);
-
     m_trackingWidget = new TrackingControlWidget(m_controller, this);
     m_ptzWidget = new PTZControlWidget(m_controller, this);
     m_settingsWidget = new CameraSettingsWidget(m_controller, this);
     m_ptzWidget->setCameraSettingsWidget(m_settingsWidget);
+    m_trackingWidget->setPositionPresetsWidget(
+        m_ptzWidget->positionPresetsGroup());
+    m_settingsWidget->insertWidgetAt(0, m_ptzWidget->imagePresetsGroup());
+    m_settingsWidget->insertWidgetAt(2, m_trackingWidget->focusGroup());
     connect(m_ptzWidget, &PTZControlWidget::presetUpdated,
             this, &MainWindow::onPresetUpdated);
+    connect(m_ptzWidget, &PTZControlWidget::imagePresetUpdated, this, [this]() {
+        auto settings = m_controller->getConfig().getSettings();
+        settings.imagePresets = m_ptzWidget->currentImagePresets();
+        m_controller->getConfig().setSettings(settings);
+        m_controller->saveConfig();
+    });
+    connect(m_trackingWidget, &TrackingControlWidget::invertControlsChanged,
+            this, [this](bool invertX, bool invertY) {
+        auto settings = m_controller->getConfig().getSettings();
+        settings.invertGimbalX = invertX;
+        settings.invertGimbalY = invertY;
+        m_controller->getConfig().setSettings(settings);
+        m_controller->saveConfig();
+    });
 
     m_tabWidget = new QTabWidget(scrollContent);
     m_tabWidget->setObjectName("controlTabs");
     m_tabWidget->setDocumentMode(true);
-    m_tabWidget->addTab(m_trackingWidget, tr("Tracking"));
-    m_tabWidget->addTab(m_ptzWidget, tr("Presets"));
-    m_tabWidget->addTab(m_settingsWidget, tr("Camera Image"));
+    m_tabWidget->setUsesScrollButtons(false);
+    auto addScrollableTab = [this](QWidget *content, const QString &label) {
+        auto *area = new QScrollArea(m_tabWidget);
+        area->setWidgetResizable(true);
+        area->setFrameShape(QFrame::NoFrame);
+        // Reserve room for a vertical scrollbar even on short pages. Leave
+        // horizontal scrolling available if the content grows after setup.
+        area->setMinimumWidth(content->minimumSizeHint().width()
+                              + area->style()->pixelMetric(QStyle::PM_ScrollBarExtent));
+        area->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        area->setWidget(content);
+        return m_tabWidget->addTab(area, label);
+    };
+    addScrollableTab(m_trackingWidget, tr("Console"));
+    addScrollableTab(m_settingsWidget, tr("Image"));
+    QWidget *morePage = new QWidget(m_tabWidget);
+    QVBoxLayout *morePageLayout = new QVBoxLayout(morePage);
+    morePageLayout->setContentsMargins(8, 8, 8, 14);
+    morePageLayout->addWidget(m_settingsWidget->moreGroup());
+    morePageLayout->addStretch();
+    addScrollableTab(morePage, tr("More"));
     m_effectsWidget = new VideoEffectsWidget(this);
     connect(m_effectsWidget, &VideoEffectsWidget::effectsChanged,
             this, &MainWindow::onVideoEffectsChanged);
-    // Mirror checkbox in tracking tab syncs with Creative FX horizontal flip
-    connect(m_trackingWidget, &TrackingControlWidget::mirrorToggled,
-            this, [this](bool mirrored) {
-                auto settings = m_effectsWidget->settings();
-                settings.horizontalFlip = mirrored;
-                m_effectsWidget->applySettings(settings);
-            });
-    m_tabWidget->addTab(m_effectsWidget, tr("Creative FX"));
-    scrollLayout->addWidget(m_tabWidget);
+    addScrollableTab(m_effectsWidget, tr("FX"));
+    scrollLayout->addWidget(m_tabWidget, 1);
     m_effectsWidget->reset();
 
     // Resize tab widget to fit the current tab (QTabWidget normally sizes to the tallest)
     connect(m_tabWidget, &QTabWidget::currentChanged, this, [this](int) {
+        m_pollTick = 3; // Refresh newly visible image controls on the next tick.
         fitTabToCurrentPage();
     });
     QTimer::singleShot(0, this, &MainWindow::fitTabToCurrentPage);
 
-    QGroupBox *virtualCameraGroup = new QGroupBox(tr("Virtual Camera"), scrollContent);
+    QWidget *virtualCameraPage = new QWidget(m_tabWidget);
+    QVBoxLayout *virtualCameraPageLayout = new QVBoxLayout(virtualCameraPage);
+    virtualCameraPageLayout->setContentsMargins(8, 8, 8, 14);
+    virtualCameraPageLayout->setSpacing(14);
+
+    QGroupBox *virtualCameraGroup = new QGroupBox(tr("Virtual Camera"), virtualCameraPage);
     QVBoxLayout *virtualLayout = new QVBoxLayout(virtualCameraGroup);
     virtualLayout->setContentsMargins(16, 16, 16, 16);
     virtualLayout->setSpacing(10);
@@ -491,11 +536,17 @@ void MainWindow::setupUI()
 
     QLabel *virtualResolutionHint = new QLabel(tr("Pick a fixed size to keep Zoom and other apps happy when you change preview quality."), virtualCameraGroup);
     virtualResolutionHint->setWordWrap(true);
-    virtualResolutionHint->setStyleSheet("color: palette(mid); font-size: 11px;");
     virtualLayout->addWidget(virtualResolutionHint);
-    scrollLayout->addWidget(virtualCameraGroup);
+    virtualCameraPageLayout->addWidget(virtualCameraGroup);
+    virtualCameraPageLayout->addStretch();
+    addScrollableTab(virtualCameraPage, tr("Virtual Camera"));
 
-    QGroupBox *snapshotGroup = new QGroupBox(tr("Snapshots"), scrollContent);
+    QWidget *settingsPage = new QWidget(m_tabWidget);
+    QVBoxLayout *settingsPageLayout = new QVBoxLayout(settingsPage);
+    settingsPageLayout->setContentsMargins(8, 8, 8, 14);
+    settingsPageLayout->setSpacing(14);
+
+    QGroupBox *snapshotGroup = new QGroupBox(tr("Snapshots"), settingsPage);
     QVBoxLayout *snapshotLayout = new QVBoxLayout(snapshotGroup);
     snapshotLayout->setContentsMargins(16, 16, 16, 16);
     snapshotLayout->setSpacing(10);
@@ -519,26 +570,44 @@ void MainWindow::setupUI()
 
     QLabel *snapshotHint = new QLabel(tr("Use Copy to also place the image on the clipboard. Leave blank for the default path shown above."), snapshotGroup);
     snapshotHint->setWordWrap(true);
-    snapshotHint->setStyleSheet("color: palette(mid); font-size: 11px;");
+    QFont snapshotHintFont = snapshotHint->font();
+    snapshotHintFont.setPointSizeF(
+        std::max(1.0, snapshotHintFont.pointSizeF() - 1.0));
+    snapshotHint->setFont(snapshotHintFont);
     snapshotLayout->addWidget(snapshotHint);
 
-    scrollLayout->addWidget(snapshotGroup);
+    settingsPageLayout->addWidget(snapshotGroup);
+    settingsPageLayout->addWidget(m_trackingWidget->gimbalControlGroup());
 
-    scrollLayout->addStretch();
+    m_shortcuts = new GlobalShortcuts(settingsPage);
+    settingsPageLayout->addWidget(m_shortcuts);
+    connect(m_shortcuts, &GlobalShortcuts::recallPreset, this, [this](int index) {
+        if (m_controller->isConnected() && !QApplication::activeModalWidget())
+            m_ptzWidget->recallPreset(index);
+    });
+    connect(m_shortcuts, &GlobalShortcuts::toggleTracking, this, [this]() {
+        if (m_controller->isConnected() && !m_controller->isV4l2Only()
+                && !QApplication::activeModalWidget())
+            m_trackingWidget->toggleTracking();
+    });
+    connect(m_shortcuts, &QGroupBox::toggled, this, [this](bool enabled) {
+        auto settings = m_controller->getConfig().getSettings();
+        if (settings.globalShortcuts == enabled) return;
+        settings.globalShortcuts = enabled;
+        m_controller->getConfig().setSettings(settings);
+        m_controller->saveConfig();
+    });
 
-    m_startMinimizedCheckbox = new QCheckBox(tr("Launch minimized / Close to tray"), scrollContent);
+    m_startMinimizedCheckbox = new QCheckBox(
+        tr("Launch minimized / Close to tray"), settingsPage);
     m_startMinimizedCheckbox->setObjectName("footerCheckbox");
     connect(m_startMinimizedCheckbox, &QCheckBox::toggled,
             this, &MainWindow::onStartMinimizedToggled);
-    scrollLayout->addWidget(m_startMinimizedCheckbox);
+    settingsPageLayout->addWidget(m_startMinimizedCheckbox);
+    settingsPageLayout->addStretch();
+    addScrollableTab(settingsPage, tr("Settings"));
 
-    m_statusLabel = new QLabel(tr("Status: Initializing..."), scrollContent);
-    m_statusLabel->setObjectName("footerStatus");
-    m_statusLabel->setWordWrap(true);
-    scrollLayout->addWidget(m_statusLabel);
-
-    controlScroll->setWidget(scrollContent);
-    controlLayout->addWidget(controlScroll);
+    controlLayout->addWidget(scrollContent);
 
     m_splitter->addWidget(m_previewCard);
     m_splitter->addWidget(m_controlCard);
@@ -572,20 +641,20 @@ void MainWindow::setupUI()
     updateStatusBanner(false);
     updatePreviewControls();
 
-    m_previewCardMinWidth = m_previewCard->minimumWidth();
-    m_previewCardMaxWidth = m_previewCard->maximumWidth();
-    m_dockedMinWidth = sizeHint().width();
-    // Minimum 720×480: preview + controls + margins/splitter
-    const int minWindowWidth = 720;
-    const int minWindowHeight = 480;
-    setMinimumSize(std::max(m_dockedMinWidth, minWindowWidth), minWindowHeight);
-    setMaximumWidth(QWIDGETSIZE_MAX);
-
-    const int desiredWidth = 1600;
-    const int desiredHeight = 900;
-    const int width = std::max(m_dockedMinWidth, desiredWidth);
-    const int height = std::max(sizeHint().height(), desiredHeight);
-    resize(width, height);
+    // Keep every tab accessible even with the preview column hidden.
+    m_controlCard->setMinimumWidth(m_controlCard->minimumSizeHint().width());
+    setMinimumHeight(480);
+    const auto margins = m_mainLayout->contentsMargins();
+    const int controlsWidth = std::max(640, m_controlCard->minimumWidth());
+    const QSize defaults(controlsWidth + margins.left() + margins.right(), std::max(sizeHint().height(), 900));
+    const QSize available = screen()->availableGeometry().size();
+    QSettings settings(windowSettingsPath(), QSettings::IniFormat);
+    m_controlsSize = settings.value("controlsSize", defaults).toSize();
+    m_dockedSize = settings.value("dockedSize").toSize();
+    m_previewWidth = std::max(1, settings.value("previewWidth", m_previewWidth).toInt());
+    const QSize popOut = settings.value("popOutSize", m_previewWindow->size()).toSize();
+    m_previewWindow->resize(popOut.boundedTo(available));
+    resize(m_controlsSize.boundedTo(available));
 }
 
 void MainWindow::applyModernStyle()
@@ -595,67 +664,31 @@ void MainWindow::applyModernStyle()
     }
     m_isApplyingStyle = true;
 
-    const QPalette pal = palette();
+    QPalette pal = palette();
+    pal.setCurrentColorGroup(QPalette::Active);
 
     const QColor window = pal.color(QPalette::Window);
     const QColor base = pal.color(QPalette::Base);
     const QColor text = pal.color(QPalette::WindowText);
-    const QColor button = pal.color(QPalette::Button);
-    const QColor buttonText = pal.color(QPalette::ButtonText);
     const QColor highlight = pal.color(QPalette::Highlight);
     const QColor highlightedText = pal.color(QPalette::HighlightedText);
     const QColor shadow = pal.color(QPalette::Shadow);
-    const QColor brightText = pal.color(QPalette::BrightText);
-    const QColor placeholder = pal.color(QPalette::PlaceholderText);
 
     const QColor cardBackground = blendColors(base, window, 0.5);
     const QColor cardBorder = withAlphaF(blendColors(shadow, text, 0.4), 0.45);
 
     const QColor mutedTone = blendColors(text, shadow, 0.35);
-    const QColor mutedBackground = withAlphaF(blendColors(mutedTone, cardBackground, 0.2), 0.35);
+    const QColor mutedBackground = withAlphaF(blendColors(mutedTone, cardBackground, 0.2), 0.12);
     const QColor mutedBorder = withAlphaF(blendColors(mutedTone, cardBorder, 0.4), 0.55);
     const QColor mutedChipBackground = withAlphaF(blendColors(mutedTone, cardBackground, 0.25), 0.6);
     const QColor mutedChipText = blendColors(text, highlightedText, 0.1);
 
-    const QColor accentBackground = withAlphaF(blendColors(highlight, cardBackground, 0.25), 0.48);
+    const QColor accentBackground = withAlphaF(blendColors(highlight, cardBackground, 0.25), 0.18);
     const QColor accentBorder = withAlphaF(blendColors(highlight, cardBorder, 0.25), 0.75);
-    const QColor accentChipBackground = withAlphaF(blendColors(highlight, cardBackground, 0.15), 0.7);
-    const QColor accentChipText = blendColors(highlightedText.isValid() ? highlightedText : brightText, text, 0.2);
+    const QColor accentChipText = blendColors(highlightedText, text, 0.2);
+    const QColor connectedStatusColor = QColor(QStringLiteral("#22c55e"));
 
-    const QColor warningColor = blendColors(highlight.lighter(140), text, 0.4);
-
-    const QColor previewPlaceholderText = placeholder.isValid()
-        ? placeholder
-        : blendColors(text, mutedTone, 0.45);
-    const QColor previewPlaceholderBorder = withAlphaF(blendColors(text, cardBackground, 0.2), 0.35);
-
-    const QColor buttonBase = withAlphaF(blendColors(button, cardBackground, 0.2), 0.55);
-    const QColor buttonHover = withAlphaF(blendColors(button, cardBackground, 0.15), 0.7);
-    const QColor buttonPressed = withAlphaF(blendColors(button, cardBackground, 0.1), 0.8);
-    const QColor buttonTextColor = buttonText.isValid() ? buttonText : text;
-
-    const QColor primaryBackground = highlight;
-    const QColor primaryHover = highlight.lighter(115);
-    const QColor primaryChecked = highlight.darker(120);
-    const QColor primaryCheckedHover = highlight.darker(135);
-    const QColor primaryText = highlightedText.isValid() ? highlightedText : brightText;
-
-    const QColor secondaryBackground = buttonBase;
-    const QColor secondaryHover = withAlphaF(blendColors(button, cardBackground, 0.18), 0.75);
-
-    const QColor comboBorder = withAlphaF(blendColors(text, cardBackground, 0.3), 0.5);
-    const QColor comboBackground = withAlphaF(blendColors(button, cardBackground, 0.25), 0.6);
-    const QColor comboPopupBackground = cardBackground;
-    const QColor comboPopupBorder = withAlphaF(blendColors(text, cardBorder, 0.25), 0.6);
-    const QColor comboSelectionBackground = withAlphaF(highlight, 0.75);
-    const QColor comboSelectionText = accentChipText;
-
-    const QColor groupBorder = withAlphaF(blendColors(cardBorder, mutedTone, 0.35), 0.55);
-    const QColor tabBackground = withAlphaF(blendColors(button, cardBackground, 0.2), 0.5);
-
-    const QColor footerStatusColor = withAlphaF(text, 0.65);
-    const QColor footerCheckboxColor = withAlphaF(text, 0.7);
-    const QColor detachCheckedText = highlight;
+    const QColor warningColor = blendColors(highlight, text, 0.75);
 
     const QString style = QStringLiteral(R"(
         QFrame#previewCard, QFrame#controlCard {
@@ -672,16 +705,16 @@ void MainWindow::applyModernStyle()
             background-color: %5;
             border: 1px solid %6;
         }
+        QLabel#deviceInfoLabel, QLabel#footerStatus {
+            color: %12;
+        }
         QLabel#deviceInfoLabel {
             font-weight: 600;
         }
         QLabel#statusChip {
-            padding: 6px 12px;
-            border-radius: 14px;
+            border-radius: 6px;
             background-color: %7;
             color: %8;
-            font-weight: 600;
-            letter-spacing: 0.3px;
         }
         QFrame#statusBanner[state="connected"] QLabel#statusChip {
             background-color: %9;
@@ -691,49 +724,9 @@ void MainWindow::applyModernStyle()
             color: %11;
             font-weight: 600;
         }
-        QLabel#previewTitle {
-            font-size: 16px;
-            font-weight: 600;
-        }
-        QLabel#previewPlaceholder {
-            color: %12;
-            border: 1px dashed %13;
-            border-radius: 12px;
-            padding: 28px;
-        }
-        QGroupBox {
-            border: 1px solid %14;
-            border-radius: 14px;
-            margin-top: 14px;
-        }
-        QGroupBox::title {
-            subcontrol-origin: margin;
-            left: 18px;
-            top: -2px;
-            padding: 0 8px;
-            font-weight: 600;
-            background-color: %1;
-        }
         QTabWidget#controlTabs::pane {
             border: none;
-            margin-top: 18px;
-        }
-        QTabWidget#controlTabs::tab-bar {
-            alignment: center;
-        }
-        QTabBar::tab {
-            padding: 6px 10px;
-            margin: 0 2px;
-            font-size: 13px;
-        }
-        QTabBar::tab:selected {
-            font-weight: 600;
-        }
-        QLabel#footerStatus {
-            color: %15;
-        }
-        QCheckBox#footerCheckbox {
-            color: %16;
+            margin-top: 10px;
         }
     )")
         .arg(toCssColor(cardBackground))
@@ -744,14 +737,10 @@ void MainWindow::applyModernStyle()
         .arg(toCssColor(accentBorder))
         .arg(toCssColor(mutedChipBackground))
         .arg(toCssColor(mutedChipText))
-        .arg(toCssColor(accentChipBackground))
+        .arg(toCssColor(connectedStatusColor))
         .arg(toCssColor(accentChipText))
         .arg(toCssColor(warningColor))
-        .arg(toCssColor(previewPlaceholderText))
-        .arg(toCssColor(previewPlaceholderBorder))
-        .arg(toCssColor(groupBorder))
-        .arg(toCssColor(footerStatusColor))
-        .arg(toCssColor(footerCheckboxColor));
+        .arg(toCssColor(text));
 
     setStyleSheet(style);
     m_isApplyingStyle = false;
@@ -774,124 +763,65 @@ bool MainWindow::event(QEvent *event)
     return handled;
 }
 
+void MainWindow::setPreviewPanelVisible(bool visible)
+{
+    if (visible == !m_previewCard->isHidden()) return;
+
+    const bool canResize = !isMaximized() && !isFullScreen();
+    const QSize available = screen()->availableGeometry().size();
+    if (visible) {
+        m_controlsSize = normalSize(this);
+        const int handle = m_splitter->handleWidth();
+        const QSize initial(width() + handle + m_previewWidth, height());
+        const QSize target = (m_dockedSize.isEmpty() ? initial : m_dockedSize).boundedTo(available);
+        m_previewCard->show();
+        // Let Qt update the splitter minimum and reparent the OpenGL surface first.
+        QTimer::singleShot(50, this, [this, target, handle]() {
+            if (m_previewCard->isHidden()) return;
+            if (!isMaximized() && !isFullScreen())
+                resize(target);
+            const auto margins = m_mainLayout->contentsMargins();
+            const int space = width() - margins.left() - margins.right() - handle;
+            const int preview = std::min(m_previewWidth, space - m_controlCard->minimumWidth());
+            m_splitter->setSizes({std::max(1, preview), space - preview});
+        });
+    } else {
+        m_dockedSize = normalSize(this);
+        if (canResize && m_previewCard->width() > 0)
+            m_previewWidth = m_previewCard->width();
+        m_previewCard->hide();
+        // Drop the docked minimum width before restoring the controls-only size.
+        m_splitter->refresh();
+        m_mainLayout->activate();
+        layout()->activate();
+        if (canResize)
+            resize(m_controlsSize.boundedTo(available));
+    }
+}
+
 void MainWindow::detachPreviewToWindow()
 {
-    if (m_previewDetached) {
-        return;
-    }
+    if (m_previewDetached || m_previewCard->isHidden()) return;
 
-    m_preDetachSize = size();
-    m_preDetachSplitter = m_splitter->sizes();
-
-#ifdef OBSBOT_DEBUG_GEOMETRY
-    qDebug() << "DETACH: saving" << m_preDetachSize << "splitter" << m_preDetachSplitter;
-#endif
-
-    if (m_previewStack->indexOf(m_previewWidget) != -1) {
-        m_previewStack->removeWidget(m_previewWidget);
-    }
-
-    m_previewWidget->setControlsVisible(false);
-    m_previewWidget->setParent(nullptr);
+    setPreviewPanelVisible(false);
+    m_previewDetached = true;
     m_previewWindow->setPreviewWidget(m_previewWidget);
-    m_previewWidget->show();
     m_previewWindow->show();
     m_previewWindow->raise();
     m_previewWindow->activateWindow();
-
-    m_previewStack->setCurrentWidget(m_previewPlaceholder);
-    m_previewCard->setMinimumWidth(0);
-    m_previewCard->setMaximumWidth(0);
-    m_previewCard->hide();
-    QList<int> sizes;
-    sizes << 0 << m_controlCard->sizeHint().width();
-    m_splitter->setSizes(sizes);
-
-    const int margins = m_mainLayout->contentsMargins().left() + m_mainLayout->contentsMargins().right();
-    const int targetWidth = margins + m_controlCard->sizeHint().width() + m_splitter->handleWidth();
-    setMinimumWidth(targetWidth);
-    setMaximumWidth(targetWidth);
-    resize(targetWidth, height());
-    m_widthLocked = true;
-    m_previewDetached = true;
-
-#ifdef OBSBOT_DEBUG_GEOMETRY
-    qDebug() << "DETACH done: main window" << size() << "pos" << pos()
-             << "popout" << m_previewWindow->size() << "pos" << m_previewWindow->pos();
-#endif
 }
 
 void MainWindow::attachPreviewToPanel()
 {
-    if (!m_previewDetached) {
-        m_previewCard->setMinimumWidth(m_previewCardMinWidth);
-        m_previewCard->setMaximumWidth(m_previewCardMaxWidth);
-        m_previewCard->show();
-        if (m_widthLocked) {
-            m_widthLocked = false;
-            setMinimumWidth(m_dockedMinWidth);
-            setMaximumWidth(QWIDGETSIZE_MAX);
-            resize(std::max(width(), m_dockedMinWidth), height());
-        }
-        if (m_previewStack->indexOf(m_previewWidget) == -1) {
-            m_previewStack->insertWidget(0, m_previewWidget);
-        }
-        return;
-    }
+    if (!m_previewDetached) return;
 
-#ifdef OBSBOT_DEBUG_GEOMETRY
-    qDebug() << "ATTACH: main window before" << size() << "pos" << pos()
-             << "popout" << m_previewWindow->size() << "pos" << m_previewWindow->pos();
-#endif
-
-    CameraPreviewWidget *widget = m_previewWindow->takePreviewWidget();
-    if (!widget) {
-        widget = m_previewWidget;
-    }
-
-    if (m_previewStack->indexOf(widget) == -1) {
-        m_previewStack->insertWidget(0, widget);
-    }
-    widget->setParent(m_previewStack);
-    widget->show();
-    widget->setControlsVisible(true);
-    m_previewWidget = widget;
-
-    m_previewCard->setMinimumWidth(m_previewCardMinWidth);
-    m_previewCard->setMaximumWidth(m_previewCardMaxWidth);
-    m_previewCard->show();
-
-    if (m_previewToggleButton->isChecked()) {
-        m_previewStack->setCurrentWidget(widget);
-    } else {
-        m_previewStack->setCurrentWidget(m_previewPlaceholder);
-    }
-
-    if (m_widthLocked) {
-        setMinimumWidth(m_dockedMinWidth);
-        setMaximumWidth(QWIDGETSIZE_MAX);
-    }
-    m_widthLocked = false;
+    m_previewWindow->hide();
+    m_previewWindow->takePreviewWidget();
+    m_previewLayout->addWidget(m_previewWidget, 1);
+    m_previewWidget->setControlsVisible(true);
+    m_previewWidget->show();
     m_previewDetached = false;
-
-#ifdef OBSBOT_DEBUG_GEOMETRY
-    qDebug() << "ATTACH: main window after layout" << size()
-             << "will restore to" << m_preDetachSize << "splitter" << m_preDetachSplitter;
-#endif
-
-    QSize targetSize = m_preDetachSize;
-    QList<int> targetSplitter = m_preDetachSplitter;
-    QTimer::singleShot(50, this, [this, targetSize, targetSplitter]() {
-        if (targetSize.isValid()) {
-            resize(targetSize);
-        }
-        if (!targetSplitter.isEmpty()) {
-            m_splitter->setSizes(targetSplitter);
-        }
-#ifdef OBSBOT_DEBUG_GEOMETRY
-        qDebug() << "ATTACH: restored to" << size() << "splitter" << m_splitter->sizes();
-#endif
-    });
+    setPreviewPanelVisible(m_previewToggleButton->isChecked());
 }
 
 void MainWindow::updatePreviewControls()
@@ -909,7 +839,7 @@ void MainWindow::updatePreviewControls()
         m_detachPreviewButton->setEnabled(false);
         m_snapshotButton->setEnabled(false);
         m_copyClipboardButton->setEnabled(false);
-        m_detachPreviewButton->setText(tr("Pop Out Preview"));
+        m_detachPreviewButton->setText(tr("Pop Out"));
         m_previewToggleButton->setText(tr("Start Preview"));
     } else {
         m_detachPreviewButton->setEnabled(true);
@@ -922,18 +852,23 @@ void MainWindow::updatePreviewControls()
         }
         m_detachPreviewButton->setText(m_previewDetached
             ? tr("Attach Preview")
-            : tr("Pop Out Preview"));
+            : tr("Pop Out"));
         m_previewToggleButton->setText(tr("Stop Preview"));
     }
 }
 
 void MainWindow::updateStatusBanner(bool connected)
 {
+    m_settingsWidget->moreGroup()->setEnabled(connected && m_controller->hasTiny4kCapabilities());
+    m_ptzWidget->positionPresetsGroup()->setEnabled(connected);
+    m_ptzWidget->imagePresetsGroup()->setEnabled(connected);
     m_statusBanner->setProperty("state", connected ? "connected" : "disconnected");
-    m_statusChip->setText(connected ? tr("Camera • Online") : tr("Camera • Offline"));
     m_statusBanner->style()->unpolish(m_statusBanner);
     m_statusBanner->style()->polish(m_statusBanner);
+    m_statusChip->style()->unpolish(m_statusChip);
+    m_statusChip->style()->polish(m_statusChip);
     m_statusBanner->update();
+    m_statusChip->update();
 }
 
 void MainWindow::onTogglePreview(bool enabled)
@@ -982,24 +917,10 @@ void MainWindow::onTogglePreview(bool enabled)
                 m_controller->setWhiteBalanceManual(state.whiteBalanceKelvin);
             });
         }
-
-        if (!m_previewDetached) {
-            if (m_previewStack->indexOf(m_previewWidget) == -1) {
-                m_previewStack->insertWidget(0, m_previewWidget);
-            }
-            m_previewStack->setCurrentWidget(m_previewWidget);
-        } else {
-            m_previewWindow->setPreviewWidget(m_previewWidget);
-            m_previewWindow->show();
-            m_previewWindow->raise();
-            m_previewWindow->activateWindow();
-        }
-
     } else {
-        attachPreviewToPanel();
         m_previewWidget->enablePreview(false);
-        m_previewWindow->hide();
-        m_previewStack->setCurrentWidget(m_previewPlaceholder);
+        attachPreviewToPanel();
+        setPreviewPanelVisible(false);
     }
 
     updateVirtualCameraStreamerState();
@@ -1026,13 +947,7 @@ void MainWindow::onDetachPreviewToggled(bool checked)
 
 void MainWindow::onPreviewWindowClosed()
 {
-    if (m_previewDetached) {
-        attachPreviewToPanel();
-        if (m_previewToggleButton->isChecked()) {
-            m_previewStack->setCurrentWidget(m_previewWidget);
-        }
-    }
-
+    attachPreviewToPanel();
     updatePreviewControls();
 }
 
@@ -1040,9 +955,9 @@ void MainWindow::onCameraConnected(const CameraController::CameraInfo &info)
 {
     QString deviceText;
     if (info.version.isEmpty()) {
-        deviceText = QString("✓ Connected:\n%1").arg(info.name);
+        deviceText = info.name;
     } else {
-        deviceText = QString("✓ Connected:\n%1\n(v%2)")
+        deviceText = QString("%1 (v%2)")
             .arg(info.name)
             .arg(info.version);
     }
@@ -1056,7 +971,20 @@ void MainWindow::onCameraConnected(const CameraController::CameraInfo &info)
     m_trackingWidget->setV4l2Mode(v4l2Mode);
     m_settingsWidget->setV4l2Mode(v4l2Mode);
 
-    QTimer::singleShot(100, this, [this]() {
+    // cameraConnected is emitted immediately before the controller publishes
+    // the camera's initial state. Capture the configured/user-intended values
+    // now, otherwise that initial state (Tiny 4K boots with Wide FOV) replaces
+    // the UI value before the delayed reapply runs.
+    CameraController::CameraState intendedState = getUIState();
+    const auto savedSettings = m_controller->getConfig().getSettings();
+    intendedState.trackingStyle = savedSettings.trackingStyle;
+    intendedState.zoom = savedSettings.zoom;
+    intendedState.pan = savedSettings.pan;
+    intendedState.tilt = savedSettings.tilt;
+    intendedState.autoFocusEnabled = savedSettings.focus < 0;
+    intendedState.manualFocusValue =
+        intendedState.autoFocusEnabled ? 0 : savedSettings.focus;
+    QTimer::singleShot(100, this, [this, intendedState]() {
         if (m_isCameraSwitch) {
             // Pull the new camera's actual state into the UI
             // without pushing the old camera's state back
@@ -1064,35 +992,21 @@ void MainWindow::onCameraConnected(const CameraController::CameraInfo &info)
             onStateChanged(state);
             m_isCameraSwitch = false;
         } else {
-            m_controller->applyCurrentStateToCamera(getUIState());
+            m_controller->applyCurrentStateToCamera(intendedState);
         }
     });
 
     updateStatus();
-
-    if (m_previewToggleButton->isChecked()) {
-        if (m_previewDetached) {
-            m_previewWindow->show();
-            m_previewWindow->raise();
-            m_previewWindow->activateWindow();
-        } else {
-            m_previewStack->setCurrentWidget(m_previewWidget);
-        }
-    }
 }
 
 void MainWindow::onCameraDisconnected()
 {
     m_isCameraSwitch = false;
-    m_deviceInfoLabel->setText("❌ Camera Disconnected");
+    m_deviceInfoLabel->setText(tr("Camera disconnected"));
     updateStatusBanner(false);
     m_statusLabel->setText("Status: Not connected");
     m_cameraWarningLabel->setVisible(false);
     m_cameraWarningLabel->setText("");
-
-    attachPreviewToPanel();
-    m_previewWindow->hide();
-    m_previewStack->setCurrentWidget(m_previewPlaceholder);
 
     if (m_previewToggleButton->isChecked()) {
         m_previewToggleButton->setChecked(false);
@@ -1103,6 +1017,8 @@ void MainWindow::onCameraDisconnected()
 
 void MainWindow::onStateChanged(const CameraController::CameraState &state)
 {
+    const bool portrait = m_controller->hasTiny4kCapabilities() && state.portrait;
+    if (portrait != m_portraitPresets) loadPositionPresets(portrait);
     // Update all widgets with new state
     m_trackingWidget->updateFromState(state);
     m_settingsWidget->updateFromState(state);
@@ -1113,10 +1029,9 @@ void MainWindow::onStateChanged(const CameraController::CameraState &state)
 
 void MainWindow::fitTabToCurrentPage()
 {
-    QWidget *page = m_tabWidget->currentWidget();
-    if (!page) return;
-    m_tabWidget->setMaximumHeight(
-        page->sizeHint().height() + m_tabWidget->tabBar()->sizeHint().height());
+    m_tabWidget->setMaximumHeight(QWIDGETSIZE_MAX);
+    m_tabWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    m_tabWidget->updateGeometry();
 }
 
 void MainWindow::onCommandFailed(const QString &description, int errorCode)
@@ -1134,11 +1049,19 @@ void MainWindow::updateStatus()
         return;
     }
 
-    auto state = m_controller->getCurrentState();
+    const bool background = !isVisible() || isMinimized();
+    const int desiredInterval = background ? 3000 : 500;
+    if (m_statusTimer->interval() != desiredInterval)
+        m_statusTimer->setInterval(desiredInterval);
+
+    const bool settingsVisible = !background && (m_settingsWidget->isVisible()
+        || m_settingsWidget->moreGroup()->isVisible());
+    const bool pollImageControls = settingsVisible && (++m_pollTick % 4 == 0);
+    auto state = m_controller->pollCurrentState(pollImageControls);
 
     QStringList statusParts;
-    statusParts << QString("AI: %1").arg(state.aiMode == 0 ? "Off" : "On");
-    statusParts << QString("Zoom: %1%").arg(state.zoomRatio);
+    statusParts << QString("AI: %1").arg(state.autoFramingEnabled ? "On" : "Off");
+    statusParts << QString("Zoom: %1x").arg(m_controller->magnification(state.zoom), 0, 'f', 2);
     statusParts << QString("HDR: %1").arg(state.hdrEnabled ? "On" : "Off");
     statusParts << QString("Face AE: %1").arg(state.faceAEEnabled ? "On" : "Off");
     statusParts << QString("Focus: %1").arg(state.autoFocusEnabled ? "Auto" : "Manual");
@@ -1175,26 +1098,31 @@ void MainWindow::updateVirtualCameraAvailability(const QString &devicePath)
     const QString modprobeCommand = modprobeCommandForDevice(devicePath);
 
     QString statusText;
-    QString statusColor;
+    const bool darkTheme = palette().color(QPalette::Window).lightness() < 128;
+    QColor statusColor;
 
     if (deviceExists) {
         statusText = tr("Virtual camera available (%1)").arg(devicePath);
-        statusColor = QStringLiteral("#2e7d32");
+        statusColor = darkTheme ? QColor(QStringLiteral("#81c784"))
+                                : QColor(QStringLiteral("#2e7d32"));
         m_virtualCameraAvailable = true;
     } else if (moduleLoaded) {
         statusText = tr("v4l2loopback is loaded, but %1 does not exist.\nRun: %2")
                          .arg(devicePath, modprobeCommand);
-        statusColor = QStringLiteral("#b26a00");
+        statusColor = darkTheme ? QColor(QStringLiteral("#ffb74d"))
+                                : QColor(QStringLiteral("#b26a00"));
         m_virtualCameraAvailable = false;
     } else {
         statusText = tr("Virtual camera support is disabled.\nInstall the module and load it with:\n%1")
                          .arg(modprobeCommand);
-        statusColor = QStringLiteral("#b71c1c");
+        statusColor = darkTheme ? QColor(QStringLiteral("#ef9a9a"))
+                                : QColor(QStringLiteral("#b71c1c"));
         m_virtualCameraAvailable = false;
     }
 
     m_virtualCameraStatusLabel->setText(statusText);
-    m_virtualCameraStatusLabel->setStyleSheet(QStringLiteral("color: %1;").arg(statusColor));
+    m_virtualCameraStatusLabel->setStyleSheet(
+        QStringLiteral("color: %1;").arg(statusColor.name()));
     if (m_virtualCameraCheckbox) {
         m_virtualCameraCheckbox->setToolTip(statusText);
     }
@@ -1242,11 +1170,15 @@ void MainWindow::loadConfiguration()
     m_trackingWidget->setHumanSubMode(settings.aiSubMode);
     m_trackingWidget->setAutoZoomEnabled(settings.autoZoom);
     m_trackingWidget->setTrackSpeed(settings.trackSpeed);
+    m_trackingWidget->setTrackingStyle(settings.trackingStyle);
     m_trackingWidget->setAudioAutoGain(settings.audioAutoGain);
+    m_trackingWidget->setMovementSpeed(settings.gimbalSpeed);
+    m_trackingWidget->setInvertControls(
+        settings.invertGimbalX, settings.invertGimbalY);
     m_settingsWidget->setHDREnabled(settings.hdr);
     m_settingsWidget->setFOVMode(settings.fov);
     m_settingsWidget->setFaceAEEnabled(settings.faceAE);
-    m_settingsWidget->setFaceFocusEnabled(settings.faceFocus);
+    m_trackingWidget->setFaceFocusEnabled(settings.faceFocus);
 
     // Image controls
     m_settingsWidget->setBrightnessAuto(settings.brightnessAuto);
@@ -1255,22 +1187,17 @@ void MainWindow::loadConfiguration()
     m_settingsWidget->setContrast(settings.contrast);
     m_settingsWidget->setSaturationAuto(settings.saturationAuto);
     m_settingsWidget->setSaturation(settings.saturation);
+    if (settings.hue) m_settingsWidget->setHue(*settings.hue);
+    if (settings.sharpness) m_settingsWidget->setSharpness(*settings.sharpness);
+    if (settings.antiFlicker) m_settingsWidget->setAntiFlicker(*settings.antiFlicker);
     m_settingsWidget->setWhiteBalance(settings.whiteBalance);
     m_previewWidget->setPreferredFormatId(QString::fromStdString(settings.previewFormat));
 
-    std::array<PTZControlWidget::PresetState, 3> presetStates{};
-    for (int i = 0; i < 3; ++i) {
-        const auto &preset = settings.presets[static_cast<size_t>(i)];
-        presetStates[static_cast<size_t>(i)] = {
-            preset.defined,
-            preset.pan,
-            preset.tilt,
-            preset.zoom
-        };
-    }
-    m_ptzWidget->applyPresetStates(presetStates);
+    loadPositionPresets(m_portraitPresets);
+    m_ptzWidget->applyImagePresetStates(settings.imagePresets);
 
     // Application settings - block signals to prevent saving during initialization
+    m_shortcuts->setChecked(settings.globalShortcuts);
     m_startMinimizedCheckbox->blockSignals(true);
     m_startMinimizedCheckbox->setChecked(settings.startMinimized);
     m_startMinimizedCheckbox->blockSignals(false);
@@ -1359,15 +1286,6 @@ void MainWindow::handleConfigErrors(const std::vector<Config::ValidationError> &
     }
 }
 
-void MainWindow::onStateChangedSaveConfig()
-{
-    // Debounced auto-save - only save if config saving is enabled
-    // This prevents saving during transitional states
-    if (m_controller->getConfig().isSavingEnabled()) {
-        m_controller->saveConfig();
-    }
-}
-
 CameraController::CameraState MainWindow::getUIState() const
 {
     // Construct a state object from current UI widget values
@@ -1379,11 +1297,12 @@ CameraController::CameraState MainWindow::getUIState() const
     state.aiSubMode = m_trackingWidget->currentHumanSubMode();
     state.autoZoomEnabled = m_trackingWidget->isAutoZoomEnabled();
     state.trackSpeedMode = m_trackingWidget->currentTrackSpeed();
+    state.trackingStyle = m_trackingWidget->currentTrackingStyle();
     state.audioAutoGainEnabled = m_trackingWidget->isAudioAutoGainEnabled();
     state.hdrEnabled = m_settingsWidget->isHDREnabled();
     state.fovMode = m_settingsWidget->getFOVMode();
     state.faceAEEnabled = m_settingsWidget->isFaceAEEnabled();
-    state.faceFocusEnabled = m_settingsWidget->isFaceFocusEnabled();
+    state.faceFocusEnabled = m_trackingWidget->isFaceFocusEnabled();
 
     // Image controls
     state.brightnessAuto = m_settingsWidget->isBrightnessAuto();
@@ -1392,6 +1311,9 @@ CameraController::CameraState MainWindow::getUIState() const
     state.contrast = m_settingsWidget->getContrast();
     state.saturationAuto = m_settingsWidget->isSaturationAuto();
     state.saturation = m_settingsWidget->getSaturation();
+    state.hue = m_settingsWidget->getHue();
+    state.sharpness = m_settingsWidget->getSharpness();
+    state.antiFlicker = m_settingsWidget->getAntiFlicker();
     state.whiteBalance = m_settingsWidget->getWhiteBalance();
     state.whiteBalanceKelvin = m_settingsWidget->getWhiteBalanceKelvin();
 
@@ -1455,7 +1377,7 @@ void MainWindow::resizeEvent(QResizeEvent *event)
         connect(debounce, &QTimer::timeout, this, [this]() {
             qDebug() << "RESIZE settled: main window" << size() << "pos" << pos()
                      << "splitter" << m_splitter->sizes()
-                     << "detached:" << m_previewDetached << "locked:" << m_widthLocked;
+                     << "detached:" << m_previewDetached;
         });
     }
     debounce->start();
@@ -1467,16 +1389,8 @@ void MainWindow::onPreviewStarted()
     m_cameraWarningLabel->setVisible(false);
     m_cameraWarningLabel->setText("");
 
-    if (m_previewDetached) {
-        m_previewWindow->show();
-        m_previewWindow->raise();
-        m_previewWindow->activateWindow();
-    } else {
-        if (m_previewStack->indexOf(m_previewWidget) == -1) {
-            m_previewStack->insertWidget(0, m_previewWidget);
-        }
-        m_previewStack->setCurrentWidget(m_previewWidget);
-    }
+    if (m_previewToggleButton->isChecked() && !m_previewDetached)
+        setPreviewPanelVisible(true);
 
     updatePreviewControls();
 }
@@ -1503,10 +1417,6 @@ void MainWindow::onPreviewFailed(const QString &error)
     m_cameraWarningLabel->setText(warningText);
     m_cameraWarningLabel->setVisible(true);
 
-    attachPreviewToPanel();
-    m_previewWindow->hide();
-    m_previewStack->setCurrentWidget(m_previewPlaceholder);
-
     if (m_previewToggleButton->isChecked()) {
         m_previewToggleButton->setChecked(false);
     } else {
@@ -1523,15 +1433,38 @@ void MainWindow::onPreviewFormatChanged(const QString &formatId)
     updateVirtualCameraStreamerState();
 }
 
-void MainWindow::onPresetUpdated(int index, double pan, double tilt, double zoom, bool defined)
+void MainWindow::loadPositionPresets(bool portrait)
+{
+    m_portraitPresets = portrait;
+    const auto settings = m_controller->getConfig().getSettings();
+    const auto &bank = portrait ? settings.portraitPresets : settings.presets;
+    m_ptzWidget->positionPresetsGroup()->setTitle(portrait ? tr("Portrait Presets") : tr("Presets"));
+    std::array<PTZControlWidget::PresetState, 3> presetStates{};
+    for (int i = 0; i < 3; ++i) {
+        const auto &preset = bank[static_cast<size_t>(i)];
+        presetStates[static_cast<size_t>(i)] = {
+            preset.defined,
+            QString::fromStdString(preset.name),
+            preset.pan,
+            preset.tilt,
+            preset.zoom
+        };
+    }
+    m_ptzWidget->applyPresetStates(presetStates);
+}
+
+void MainWindow::onPresetUpdated(int index, double pan, double tilt, double zoom,
+                                 bool defined, const QString &name)
 {
     auto settings = m_controller->getConfig().getSettings();
     if (index < 0 || index >= static_cast<int>(settings.presets.size())) {
         return;
     }
 
-    auto &preset = settings.presets[static_cast<size_t>(index)];
+    auto &bank = m_portraitPresets ? settings.portraitPresets : settings.presets;
+    auto &preset = bank[static_cast<size_t>(index)];
     preset.defined = defined;
+    preset.name = name.toStdString();
     preset.pan = pan;
     preset.tilt = tilt;
     preset.zoom = zoom;
@@ -1741,9 +1674,7 @@ void MainWindow::onShowHideAction()
 void MainWindow::onQuitAction()
 {
     // Save config before quitting
-    if (m_controller->isConnected()) {
-        m_controller->saveConfig();
-    }
+    m_controller->saveCameraSettings();
     QApplication::quit();
 }
 
@@ -1785,9 +1716,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         std::cout << "[MainWindow] closeEvent: Quitting application" << std::endl;
         // Actually quit the application
         // Save config before quitting
-        if (m_controller->isConnected()) {
-            m_controller->saveConfig();
-        }
+        m_controller->saveCameraSettings();
         if (m_previewWidget->isPreviewEnabled()) {
             m_previewToggleButton->setChecked(false);
         }
@@ -1910,7 +1839,6 @@ void MainWindow::onVideoEffectsChanged(const FilterPreviewWidget::VideoEffectsSe
         return;
     }
     m_previewWidget->setVideoEffects(settings);
-    m_trackingWidget->setMirrored(settings.horizontalFlip);
 }
 
 void MainWindow::onSnapshotCaptured(const QImage &image)

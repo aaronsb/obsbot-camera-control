@@ -2,151 +2,177 @@
 #include "CameraSettingsWidget.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QLineEdit>
+#include <QMenu>
+#include <QPushButton>
+#include <QStackedWidget>
+
+class PresetButton : public QStackedWidget
+{
+    Q_OBJECT
+
+public:
+    PresetButton(int index, QWidget *parent)
+        : QStackedWidget(parent), m_index(index)
+    {
+        m_button = new QPushButton(this);
+        m_button->setProperty("presetIndex", index);
+        m_button->setContextMenuPolicy(Qt::CustomContextMenu);
+        addWidget(m_button);
+        m_editor = new QLineEdit(this);
+        m_editor->setAlignment(Qt::AlignCenter);
+        m_editor->setMaxLength(32);
+        addWidget(m_editor);
+
+        connect(m_button, &QPushButton::clicked, this, [this]() {
+            if (m_defined) emit recallRequested();
+            else emit saveRequested();
+        });
+        connect(m_button, &QPushButton::customContextMenuRequested, this, &PresetButton::showMenu);
+        connect(m_editor, &QLineEdit::editingFinished, this, [this]() {
+            if (currentWidget() != m_editor) return;
+            QString name = m_editor->text().trimmed();
+            name.replace('\n', ' ');
+            name.replace('\r', ' ');
+            setCurrentWidget(m_button);
+            if (!name.isEmpty() && name != m_name) emit renameRequested(name);
+        });
+    }
+
+    void setPreset(bool defined, const QString &name)
+    {
+        const QSignalBlocker blocker(m_editor);
+        setCurrentWidget(m_button);
+        m_defined = defined;
+        m_name = name.trimmed().isEmpty() ? QString::number(m_index + 1) : name;
+        m_button->setText(defined ? m_name : tr("Empty %1").arg(m_index + 1));
+        m_button->setToolTip(defined
+            ? tr("Click to recall. Right-click to update, rename or clear.")
+            : tr("Empty preset. Click to save."));
+    }
+
+signals:
+    void saveRequested();
+    void recallRequested();
+    void clearRequested();
+    void renameRequested(const QString &name);
+
+private:
+    void showMenu(const QPoint &position)
+    {
+        QMenu menu(this);
+        QAction *save = menu.addAction(m_defined ? tr("Update") : tr("Set"));
+        QAction *clear = m_defined ? menu.addAction(tr("Clear")) : nullptr;
+        QAction *rename = m_defined ? menu.addAction(tr("Rename")) : nullptr;
+        QAction *selected = menu.exec(m_button->mapToGlobal(position));
+        if (!selected) return;
+        if (selected == save) emit saveRequested();
+        else if (selected == clear) emit clearRequested();
+        else if (selected == rename) {
+            m_editor->setText(m_name);
+            setCurrentWidget(m_editor);
+            m_editor->setFocus();
+            m_editor->selectAll();
+        }
+    }
+
+    int m_index;
+    bool m_defined = false;
+    QString m_name;
+    QPushButton *m_button;
+    QLineEdit *m_editor;
+};
 
 PTZControlWidget::PTZControlWidget(CameraController *controller, QWidget *parent)
     : QWidget(parent)
     , m_controller(controller)
     , m_settingsWidget(nullptr)
 {
-    QVBoxLayout *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(8, 14, 8, 14);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(8, 8, 8, 14);
     layout->setSpacing(14);
 
-    // Presets section
-    QGroupBox *presetGroup = new QGroupBox("Camera Presets", this);
-    QVBoxLayout *presetLayout = new QVBoxLayout(presetGroup);
-    presetLayout->setContentsMargins(16, 16, 16, 16);
-    presetLayout->setSpacing(8);
-
-    for (int i = 0; i < 3; ++i) {
-        PresetUi presetUi{};
-        presetUi.defined = false;
-        presetUi.pan = 0.0;
-        presetUi.tilt = 0.0;
-        presetUi.zoom = 1.0;
-
-        QHBoxLayout *row = new QHBoxLayout();
+    auto makeGroup = [this, layout](auto &buttons) {
+        auto *group = new QGroupBox(tr("Presets"), this);
+        auto *row = new QHBoxLayout(group);
+        row->setContentsMargins(16, 16, 16, 16);
         row->setSpacing(8);
-        QLabel *titleLabel = new QLabel(QString("Preset %1").arg(i + 1), this);
-        titleLabel->setStyleSheet("font-weight: 600; font-size: 11px;");
-        row->addWidget(titleLabel);
-
-        presetUi.statusLabel = new QLabel("Empty", this);
-        presetUi.statusLabel->setStyleSheet("color: palette(mid); font-size: 11px;");
-        row->addWidget(presetUi.statusLabel, 1);
-
-        presetUi.recallButton = new QPushButton("Recall", this);
-        presetUi.recallButton->setProperty("presetIndex", i);
-        presetUi.recallButton->setEnabled(false);
-        connect(presetUi.recallButton, &QPushButton::clicked, this, &PTZControlWidget::onRecallPreset);
-        row->addWidget(presetUi.recallButton);
-
-        presetUi.saveButton = new QPushButton("Save", this);
-        presetUi.saveButton->setProperty("presetIndex", i);
-        connect(presetUi.saveButton, &QPushButton::clicked, this, &PTZControlWidget::onStorePreset);
-        row->addWidget(presetUi.saveButton);
-
-        presetLayout->addLayout(row);
-        m_presets[static_cast<size_t>(i)] = presetUi;
-        updatePresetLabel(i);
-    }
-
-    layout->addWidget(presetGroup);
-
-    // Image Quality Presets section
-    QGroupBox *imagePresetGroup = new QGroupBox("Image Quality Presets", this);
-    QVBoxLayout *imagePresetLayout = new QVBoxLayout(imagePresetGroup);
-    imagePresetLayout->setContentsMargins(16, 16, 16, 16);
-    imagePresetLayout->setSpacing(8);
-
-    for (int i = 0; i < 3; ++i) {
-        ImagePresetUi imagePresetUi{};
-        imagePresetUi.state.defined = false;
-
-        QHBoxLayout *row = new QHBoxLayout();
-        row->setSpacing(8);
-        QLabel *titleLabel = new QLabel(QString("Preset %1").arg(i + 1), this);
-        titleLabel->setStyleSheet("font-weight: 600; font-size: 11px;");
-        row->addWidget(titleLabel);
-
-        imagePresetUi.statusLabel = new QLabel("Empty", this);
-        imagePresetUi.statusLabel->setStyleSheet("color: palette(mid); font-size: 11px;");
-        row->addWidget(imagePresetUi.statusLabel, 1);
-
-        imagePresetUi.recallButton = new QPushButton("Recall", this);
-        imagePresetUi.recallButton->setProperty("presetIndex", i);
-        imagePresetUi.recallButton->setEnabled(false);
-        connect(imagePresetUi.recallButton, &QPushButton::clicked, this, &PTZControlWidget::onRecallImagePreset);
-        row->addWidget(imagePresetUi.recallButton);
-
-        imagePresetUi.saveButton = new QPushButton("Save", this);
-        imagePresetUi.saveButton->setProperty("presetIndex", i);
-        connect(imagePresetUi.saveButton, &QPushButton::clicked, this, &PTZControlWidget::onStoreImagePreset);
-        row->addWidget(imagePresetUi.saveButton);
-
-        imagePresetLayout->addLayout(row);
-        m_imagePresets[static_cast<size_t>(i)] = imagePresetUi;
-        updateImagePresetLabel(i);
-    }
-
-    layout->addWidget(imagePresetGroup);
+        for (int i = 0; i < 3; ++i) {
+            buttons[i] = new PresetButton(i, group);
+            row->addWidget(buttons[i], 1);
+        }
+        layout->addWidget(group);
+        return group;
+    };
+    m_positionPresetGroup = makeGroup(m_positionButtons);
+    m_imagePresetGroup = makeGroup(m_imageButtons);
     layout->addStretch();
+
+    for (int i = 0; i < 3; ++i) {
+        auto *position = m_positionButtons[i];
+        connect(position, &PresetButton::saveRequested, this, [this, i]() { storePreset(i); });
+        connect(position, &PresetButton::recallRequested, this, [this, i]() { recallPreset(i); });
+        connect(position, &PresetButton::clearRequested, this, [this, i]() { clearPreset(i); });
+        connect(position, &PresetButton::renameRequested, this, [this, i](const QString &name) {
+            auto &preset = m_presets[i];
+            if (m_controller->hasTiny4kCapabilities() && !m_controller->renameHardwarePreset(i, name))
+                return;
+            preset.name = name;
+            updatePresetLabel(i);
+            emit presetUpdated(i, preset.pan, preset.tilt, preset.zoom, true, name);
+        });
+
+        auto *image = m_imageButtons[i];
+        connect(image, &PresetButton::saveRequested, this, [this, i]() { storeImagePreset(i); });
+        connect(image, &PresetButton::recallRequested, this, [this, i]() {
+            m_controller->recallImagePreset(m_imagePresets[i]);
+        });
+        connect(image, &PresetButton::clearRequested, this, [this, i]() { clearImagePreset(i); });
+        connect(image, &PresetButton::renameRequested, this, [this, i](const QString &name) {
+            m_imagePresets[i].name = name.toStdString();
+            updateImagePresetLabel(i);
+            emit imagePresetUpdated(i);
+        });
+    }
+    applyPresetStates({});
+    applyImagePresetStates({});
 }
+
 void PTZControlWidget::applyPresetStates(const std::array<PresetState, 3> &presets)
 {
+    m_presets = presets;
     for (int i = 0; i < 3; ++i) {
-        auto &ui = m_presets[static_cast<size_t>(i)];
-        const auto &preset = presets[static_cast<size_t>(i)];
-        ui.defined = preset.defined;
-        ui.pan = preset.pan;
-        ui.tilt = preset.tilt;
-        ui.zoom = preset.zoom;
+        if (m_presets[i].name.trimmed().isEmpty())
+            m_presets[i].name = QString::number(i + 1);
         updatePresetLabel(i);
     }
 }
 
 std::array<PTZControlWidget::PresetState, 3> PTZControlWidget::currentPresets() const
 {
-    std::array<PresetState, 3> out{};
-    for (int i = 0; i < 3; ++i) {
-        const auto &ui = m_presets[static_cast<size_t>(i)];
-        out[static_cast<size_t>(i)] = {ui.defined, ui.pan, ui.tilt, ui.zoom};
-    }
-    return out;
+    return m_presets;
 }
 
-void PTZControlWidget::onRecallPreset()
+void PTZControlWidget::recallPreset(int index)
 {
-    auto *button = qobject_cast<QPushButton*>(sender());
-    if (!button) {
-        return;
-    }
-    int index = button->property("presetIndex").toInt();
-    if (index < 0 || index >= static_cast<int>(m_presets.size())) {
-        return;
-    }
-
-    auto &preset = m_presets[static_cast<size_t>(index)];
-    if (!preset.defined) {
-        return;
-    }
-
-    m_controller->setPanTilt(preset.pan, preset.tilt);
-    m_controller->setZoom(preset.zoom);
+    if (index < 0 || index >= static_cast<int>(m_presets.size())) return;
+    const auto &preset = m_presets[index];
+    // A global shortcut must never overwrite or create a preset.
+    if (preset.defined)
+        m_controller->recallPositionPreset(index, preset.pan, preset.tilt, preset.zoom);
 }
 
-void PTZControlWidget::onStorePreset()
+void PTZControlWidget::storePreset(int index)
 {
-    auto *button = qobject_cast<QPushButton*>(sender());
-    if (!button) {
-        return;
-    }
-    int index = button->property("presetIndex").toInt();
     if (index < 0 || index >= static_cast<int>(m_presets.size())) {
         return;
     }
 
     auto state = m_controller->getCurrentState();
+    if (m_controller->hasTiny4kCapabilities()
+            && !m_controller->saveHardwarePreset(index, state, m_presets[index].name)) {
+        return;
+    }
     auto &preset = m_presets[static_cast<size_t>(index)];
     preset.defined = true;
     preset.pan = state.pan;
@@ -154,138 +180,79 @@ void PTZControlWidget::onStorePreset()
     preset.zoom = state.zoom;
     updatePresetLabel(index);
 
-    emit presetUpdated(index, preset.pan, preset.tilt, preset.zoom, true);
+    emit presetUpdated(index, preset.pan, preset.tilt, preset.zoom,
+                       true, preset.name);
 }
 
-void PTZControlWidget::updatePresetLabel(int index)
+void PTZControlWidget::clearPreset(int index)
 {
     if (index < 0 || index >= static_cast<int>(m_presets.size())) {
         return;
     }
     auto &preset = m_presets[static_cast<size_t>(index)];
-    if (!preset.statusLabel) {
-        return;
-    }
-
-    if (preset.defined) {
-        preset.statusLabel->setText(
-            QString("Pan %1, Tilt %2, Zoom %3x")
-                .arg(preset.pan, 0, 'f', 2)
-                .arg(preset.tilt, 0, 'f', 2)
-                .arg(preset.zoom, 0, 'f', 1));
-    } else {
-        preset.statusLabel->setText("Empty");
-    }
-
-    if (preset.recallButton) {
-        preset.recallButton->setEnabled(preset.defined);
-    }
+    if (preset.defined && m_controller->hasTiny4kCapabilities()
+            && !m_controller->deleteHardwarePreset(index)) return;
+    preset.defined = false;
+    preset.name = QString::number(index + 1);
+    updatePresetLabel(index);
+    emit presetUpdated(index, preset.pan, preset.tilt, preset.zoom,
+                       false, preset.name);
 }
 
-void PTZControlWidget::onStoreImagePreset()
+void PTZControlWidget::updatePresetLabel(int index)
+{
+    const auto &preset = m_presets[index];
+    m_positionButtons[index]->setPreset(preset.defined, preset.name);
+}
+
+void PTZControlWidget::storeImagePreset(int index)
 {
     if (!m_settingsWidget) {
         return;
     }
-
-    auto *button = qobject_cast<QPushButton*>(sender());
-    if (!button) {
-        return;
-    }
-    int index = button->property("presetIndex").toInt();
     if (index < 0 || index >= static_cast<int>(m_imagePresets.size())) {
         return;
     }
 
     auto &preset = m_imagePresets[static_cast<size_t>(index)];
-    preset.state.defined = true;
-    preset.state.hdrEnabled = m_settingsWidget->isHDREnabled();
-    preset.state.fovMode = m_settingsWidget->getFOVMode();
-    preset.state.faceAE = m_settingsWidget->isFaceAEEnabled();
-    preset.state.faceFocus = m_settingsWidget->isFaceFocusEnabled();
-    preset.state.brightnessAuto = m_settingsWidget->isBrightnessAuto();
-    preset.state.brightness = m_settingsWidget->getBrightness();
-    preset.state.contrastAuto = m_settingsWidget->isContrastAuto();
-    preset.state.contrast = m_settingsWidget->getContrast();
-    preset.state.saturationAuto = m_settingsWidget->isSaturationAuto();
-    preset.state.saturation = m_settingsWidget->getSaturation();
-    preset.state.whiteBalance = m_settingsWidget->getWhiteBalance();
-    preset.state.whiteBalanceKelvin = m_settingsWidget->getWhiteBalanceKelvin();
+    preset.defined = true;
+    preset.hdrEnabled = m_settingsWidget->isHDREnabled();
+    preset.fovMode = m_settingsWidget->getFOVMode();
+    preset.faceAE = m_settingsWidget->isFaceAEEnabled();
+    preset.faceFocus = m_controller->getCurrentState().faceFocusEnabled;
+    preset.brightness = m_settingsWidget->getBrightness();
+    preset.contrast = m_settingsWidget->getContrast();
+    preset.saturation = m_settingsWidget->getSaturation();
+    preset.whiteBalance = m_settingsWidget->getWhiteBalance();
+    preset.whiteBalanceKelvin = m_settingsWidget->getWhiteBalanceKelvin();
     updateImagePresetLabel(index);
 
     emit imagePresetUpdated(index);
 }
 
-void PTZControlWidget::onRecallImagePreset()
+void PTZControlWidget::clearImagePreset(int index)
 {
-    if (!m_settingsWidget) {
-        return;
-    }
-
-    auto *button = qobject_cast<QPushButton*>(sender());
-    if (!button) {
-        return;
-    }
-    int index = button->property("presetIndex").toInt();
-    if (index < 0 || index >= static_cast<int>(m_imagePresets.size())) {
-        return;
-    }
-
-    auto &preset = m_imagePresets[static_cast<size_t>(index)];
-    if (!preset.state.defined) {
-        return;
-    }
-
-    m_settingsWidget->setHDREnabled(preset.state.hdrEnabled);
-    m_settingsWidget->setFOVMode(preset.state.fovMode);
-    m_settingsWidget->setFaceAEEnabled(preset.state.faceAE);
-    m_settingsWidget->setFaceFocusEnabled(preset.state.faceFocus);
-    m_settingsWidget->setBrightnessAuto(preset.state.brightnessAuto);
-    m_settingsWidget->setBrightness(preset.state.brightness);
-    m_settingsWidget->setContrastAuto(preset.state.contrastAuto);
-    m_settingsWidget->setContrast(preset.state.contrast);
-    m_settingsWidget->setSaturationAuto(preset.state.saturationAuto);
-    m_settingsWidget->setSaturation(preset.state.saturation);
-    m_settingsWidget->setWhiteBalance(preset.state.whiteBalance);
-    m_settingsWidget->setWhiteBalanceKelvin(preset.state.whiteBalanceKelvin);
+    m_imagePresets[index] = {};
+    updateImagePresetLabel(index);
+    emit imagePresetUpdated(index);
 }
 
 void PTZControlWidget::updateImagePresetLabel(int index)
 {
-    if (index < 0 || index >= static_cast<int>(m_imagePresets.size())) {
-        return;
-    }
-    auto &preset = m_imagePresets[static_cast<size_t>(index)];
-    if (!preset.statusLabel) {
-        return;
-    }
-
-    if (preset.state.defined) {
-        preset.statusLabel->setText("Saved");
-    } else {
-        preset.statusLabel->setText("Empty");
-    }
-
-    if (preset.recallButton) {
-        preset.recallButton->setEnabled(preset.state.defined);
-    }
+    const auto &preset = m_imagePresets[index];
+    m_imageButtons[index]->setPreset(preset.defined, QString::fromStdString(preset.name));
 }
 
 void PTZControlWidget::applyImagePresetStates(const std::array<ImagePresetState, 3> &presets)
 {
-    for (int i = 0; i < 3; ++i) {
-        auto &ui = m_imagePresets[static_cast<size_t>(i)];
-        ui.state = presets[static_cast<size_t>(i)];
+    m_imagePresets = presets;
+    for (int i = 0; i < 3; ++i)
         updateImagePresetLabel(i);
-    }
 }
 
 std::array<PTZControlWidget::ImagePresetState, 3> PTZControlWidget::currentImagePresets() const
 {
-    std::array<ImagePresetState, 3> out{};
-    for (int i = 0; i < 3; ++i) {
-        const auto &ui = m_imagePresets[static_cast<size_t>(i)];
-        out[static_cast<size_t>(i)] = ui.state;
-    }
-    return out;
+    return m_imagePresets;
 }
+
+#include "PTZControlWidget.moc"

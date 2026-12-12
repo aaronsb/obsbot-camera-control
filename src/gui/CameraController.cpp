@@ -2,8 +2,35 @@
 #include <QThread>
 #include <QDebug>
 #include <algorithm>
+#include <cstring>
+
+// The original Tiny family reports the three native fields of view as
+// these zoom percentages. Console presets store the zoom as a multiplier.
+static constexpr int kTinyFovZoom[] = {100, 105, 115};
 
 static constexpr int kDefaultWhiteBalanceKelvin = 4800;
+
+static QString productDisplayName(int productType, const QString &fallback)
+{
+    switch (productType) {
+    case ObsbotProdTiny:      return QStringLiteral("OBSBOT Tiny");
+    case ObsbotProdTiny4k:    return QStringLiteral("OBSBOT Tiny 4K");
+    case ObsbotProdTiny2:     return QStringLiteral("OBSBOT Tiny 2");
+    case ObsbotProdTiny2Lite: return QStringLiteral("OBSBOT Tiny 2 Lite");
+    case ObsbotProdTinySE:    return QStringLiteral("OBSBOT Tiny SE");
+    case ObsbotProdTailAir:   return QStringLiteral("OBSBOT Tail Air");
+    case ObsbotProdTail2:     return QStringLiteral("OBSBOT Tail 2");
+    case ObsbotProdTail2S:    return QStringLiteral("OBSBOT Tail 2S");
+    case ObsbotProdMeet:      return QStringLiteral("OBSBOT Meet");
+    case ObsbotProdMeet4k:    return QStringLiteral("OBSBOT Meet 4K");
+    case ObsbotProdMeet2:     return QStringLiteral("OBSBOT Meet 2");
+    case ObsbotProdMeetSE:    return QStringLiteral("OBSBOT Meet SE");
+    case ObsbotProdMe:        return QStringLiteral("OBSBOT Me");
+    case ObsbotProdHDMIBox:   return QStringLiteral("OBSBOT HDMI Box");
+    case ObsbotProdNDIBox:    return QStringLiteral("OBSBOT NDI Box");
+    default:                  return fallback;
+    }
+}
 
 CameraController::CameraController(QObject *parent)
     : QObject(parent)
@@ -14,6 +41,11 @@ CameraController::CameraController(QObject *parent)
     m_cachedState = {};
     m_currentState.whiteBalanceKelvin = 5000;
     m_cachedState.whiteBalanceKelvin = 5000;
+    m_currentState.exposureAuto = m_cachedState.exposureAuto = true;
+    m_currentState.exposure = m_cachedState.exposure = 33;
+    m_currentState.antiFlicker = m_cachedState.antiFlicker = Device::PowerLineFreq50;
+    m_currentState.hue = m_cachedState.hue = 50;
+    m_currentState.sharpness = m_cachedState.sharpness = 50;
     m_lastRequestedWhiteBalance = static_cast<int>(Device::DevWhiteBalanceAuto);
     m_whiteBalanceFallbackActive = false;
     m_fallbackWhiteBalanceMode = static_cast<int>(Device::DevWhiteBalanceAuto);
@@ -114,10 +146,14 @@ void CameraController::connectSdkDevice(const std::shared_ptr<Device> &dev)
     if (m_sdkGraceTimer) m_sdkGraceTimer->stop();
     m_sdkGraceElapsedMs = 0;
 
+    // A newly connected device has not reported its tracking style yet.
+    m_currentState.trackingStyle = m_config.getSettings().trackingStyle;
+    m_currentState.exposureModeKnown = false;
+    m_currentState.gesturesValid = false;
     m_device = dev;
     m_v4l2Only = false;
     m_connected = true;
-    m_cameraInfo.name = QString::fromStdString(m_device->devName());
+    m_cameraInfo.name = productDisplayName(m_device->productType(), QString::fromStdString(m_device->devName()));
     m_cameraInfo.serialNumber = QString::fromStdString(m_device->devSn());
     m_cameraInfo.version = QString::fromStdString(m_device->devVersion());
     m_cameraInfo.productType = m_device->productType();
@@ -239,20 +275,22 @@ void CameraController::refreshV4l2ControlRanges()
     m_supportedWhiteBalanceTypes.push_back(static_cast<int>(Device::DevWhiteBalanceManual));
 }
 
-void CameraController::updateV4l2State()
+void CameraController::updateV4l2State(bool includeImageControls)
 {
     if (!m_v4l2.isOpen())
         return;
 
-    m_currentState.brightness = m_v4l2.getBrightness();
-    m_currentState.contrast = m_v4l2.getContrast();
-    m_currentState.saturation = m_v4l2.getSaturation();
+    if (includeImageControls) {
+        m_currentState.brightness = m_v4l2.getBrightness();
+        m_currentState.contrast = m_v4l2.getContrast();
+        m_currentState.saturation = m_v4l2.getSaturation();
 
-    bool autoWb = m_v4l2.getWhiteBalanceAuto();
-    m_currentState.whiteBalance = autoWb
-        ? static_cast<int>(Device::DevWhiteBalanceAuto)
-        : static_cast<int>(Device::DevWhiteBalanceManual);
-    m_currentState.whiteBalanceKelvin = m_v4l2.getWhiteBalanceTemperature();
+        bool autoWb = m_v4l2.getWhiteBalanceAuto();
+        m_currentState.whiteBalance = autoWb
+            ? static_cast<int>(Device::DevWhiteBalanceAuto)
+            : static_cast<int>(Device::DevWhiteBalanceManual);
+        m_currentState.whiteBalanceKelvin = m_v4l2.getWhiteBalanceTemperature();
+    }
 
     auto zoomRange = m_v4l2.getZoomRange();
     int zoomMax = zoomRange.valid ? zoomRange.max : 100;
@@ -335,6 +373,28 @@ bool CameraController::enableAutoFraming(bool enabled)
 {
     if (!m_connected || m_v4l2Only) return false;
 
+    const bool preservedFaceAE = m_currentState.faceAEEnabled;
+    const bool preservedFaceFocus = m_currentState.faceFocusEnabled;
+    auto restoreFaceControls = [this, preservedFaceAE, preservedFaceFocus]() {
+        setFaceAE(preservedFaceAE);
+        setFaceFocus(preservedFaceFocus);
+    };
+
+    // Tiny and Tiny 4K predate the AiWorkMode/MediaMode APIs.  The SDK sample
+    // and API documentation require target selection for these two cameras.
+    if (isOriginalTinyFamily()) {
+        bool success = executeCommand(enabled ? "Enable AI tracking" : "Disable AI tracking",
+                                      [this, enabled]() {
+            return m_device->aiSetTargetSelectR(enabled);
+        });
+        if (success) {
+            restoreFaceControls();
+            m_currentState.autoFramingEnabled = enabled;
+            emit stateChanged(m_currentState);
+        }
+        return success;
+    }
+
     if (enabled) {
         // Step 1: Set MediaMode to AutoFrame
         if (!executeCommand("Set MediaMode to AutoFrame", [this]() {
@@ -344,10 +404,13 @@ bool CameraController::enableAutoFraming(bool enabled)
         }
 
         // Step 2: Set auto-framing mode after a brief delay (non-blocking)
-        QTimer::singleShot(500, [this]() {
+        QTimer::singleShot(500, this,
+                [this, preservedFaceAE, preservedFaceFocus]() {
             executeCommand("Set AutoFraming mode", [this]() {
                 return m_device->cameraSetAutoFramingModeU(Device::AutoFrmSingle, Device::AutoFrmUpperBody);
             });
+            setFaceAE(preservedFaceAE);
+            setFaceFocus(preservedFaceFocus);
         });
 
         // Restore auto focus when auto-framing is enabled; keep the manual
@@ -364,6 +427,7 @@ bool CameraController::enableAutoFraming(bool enabled)
         if (success) {
             // Leave focus as it is: turning tracking off is not a request
             // for manual focus.
+            restoreFaceControls();
             m_currentState.autoFramingEnabled = false;
             emit stateChanged(m_currentState);
         }
@@ -454,9 +518,20 @@ bool CameraController::setPanTilt(double pan, double tilt)
         int tiltVal = static_cast<int>(tilt * tiltRange.max);
         success = m_v4l2.setPanAbsolute(panVal) && m_v4l2.setTiltAbsolute(tiltVal);
     } else {
-        success = executeCommand("Set Pan/Tilt", [this, pan, tilt]() {
-            return m_device->cameraSetPanTiltAbsolute(pan, tilt);
-        });
+        if (isOriginalTinyFamily()) {
+            // The original Tiny SDK uses gimbal angles in degrees. The
+            // cameraSetPanTiltAbsolute API is documented for Meet cameras.
+            success = executeCommand("Set Pan/Tilt", [this, pan, tilt]() {
+                const float speed = m_config.getSettings().gimbalSpeed;
+                return m_device->gimbalSetSpeedPositionR(
+                    0.0f, static_cast<float>(tilt * 90.0),
+                    static_cast<float>(pan * 120.0), 0.0f, speed, speed);
+            });
+        } else {
+            success = executeCommand("Set Pan/Tilt", [this, pan, tilt]() {
+                return m_device->cameraSetPanTiltAbsolute(pan, tilt);
+            });
+        }
     }
 
     if (success) {
@@ -480,6 +555,16 @@ bool CameraController::adjustTilt(double delta)
     return setPanTilt(m_currentState.pan, newTilt);
 }
 
+double CameraController::tiny4kMagnification(double zoom)
+{
+    return 1.0 + 3.0 * (zoom - 1.0);
+}
+
+double CameraController::magnification(double zoom) const
+{
+    return isTiny4k() && zoom >= 1.0 ? tiny4kMagnification(zoom) : zoom;
+}
+
 bool CameraController::setZoom(double zoom)
 {
     if (!m_connected) return false;
@@ -493,14 +578,30 @@ bool CameraController::setZoom(double zoom)
         int v4l2Zoom = static_cast<int>((zoom - 1.0) * zoomMax);
         success = m_v4l2.setZoomAbsolute(v4l2Zoom);
     } else {
-        uint32_t zoomRatio = static_cast<uint32_t>(zoom * 100);
-        success = executeCommand("Set Zoom", [this, zoomRatio]() {
-            return m_device->cameraSetZoomWithSpeedAbsoluteR(zoomRatio, 255);
-        });
+        if (isOriginalTinyFamily()) {
+            success = executeCommand("Set Zoom", [this, zoom]() {
+                // The SDK truncates (zoom - 1) * 100. Keep exact steps just
+                // above their boundary so e.g. 1.09f does not become step 8.
+                const int step = qRound((zoom - 1.0) * 100);
+                const float value = step == 0 || step == 100
+                    ? static_cast<float>(zoom) : 1.0f + (step + 0.001f) / 100.0f;
+                return m_device->cameraSetZoomAbsoluteR(value);
+            });
+        } else {
+            uint32_t zoomRatio = static_cast<uint32_t>(zoom * 100);
+            success = executeCommand("Set Zoom", [this, zoomRatio]() {
+                return m_device->cameraSetZoomWithSpeedAbsoluteR(zoomRatio, 255);
+            });
+        }
     }
 
     if (success) {
         m_currentState.zoom = zoom;
+        if (!m_v4l2Only && isOriginalTinyFamily()) {
+            m_currentState.zoomRatio = qRound(zoom * 100.0);
+            m_currentState.fovMode = Device::FovTypeNull;
+            m_zoomPollingPause.start();
+        }
         emit stateChanged(m_currentState);
     }
 
@@ -509,16 +610,43 @@ bool CameraController::setZoom(double zoom)
 
 bool CameraController::centerView()
 {
+    if (m_connected && !m_v4l2Only && isOriginalTinyFamily()) {
+        bool success = executeCommand("Center gimbal", [this]() {
+            return m_device->gimbalRstPosR();
+        });
+        if (success) {
+            m_currentState.pan = 0.0;
+            m_currentState.tilt = 0.0;
+            emit stateChanged(m_currentState);
+        }
+        return success;
+    }
     return setPanTilt(0.0, 0.0);
+}
+
+CameraController::CameraState CameraController::pollCurrentState(bool includeImageControls)
+{
+    if (m_connected && !isSettling()) {
+        if (m_v4l2Only)
+            updateV4l2State(includeImageControls);
+        else
+            updateState(includeImageControls);
+    }
+    return isSettling() ? m_cachedState : m_currentState;
 }
 
 bool CameraController::setHDR(bool enabled)
 {
     if (!m_connected || m_v4l2Only) return false;
 
-    return executeCommand(enabled ? "Enable HDR" : "Disable HDR", [this, enabled]() {
+    bool success = executeCommand(enabled ? "Enable HDR" : "Disable HDR", [this, enabled]() {
         return m_device->cameraSetWdrR(enabled ? Device::DevWdrModeDol2TO1 : Device::DevWdrModeNone);
     });
+    if (success) {
+        m_currentState.hdrEnabled = enabled;
+        emit stateChanged(m_currentState);
+    }
+    return success;
 }
 
 bool CameraController::setFOV(int fovMode)
@@ -533,33 +661,71 @@ bool CameraController::setFOV(int fovMode)
         default: return false;
     }
 
-    return executeCommand("Set FOV", [this, fov]() {
+    bool success = executeCommand("Set FOV", [this, fov]() {
         return m_device->cameraSetFovU(fov);
     });
+    if (success) {
+        m_currentState.fovMode = fovMode;
+        if (isOriginalTinyFamily()) {
+            m_currentState.zoomRatio = kTinyFovZoom[fovMode];
+            m_currentState.zoom = m_currentState.zoomRatio / 100.0;
+            // Tiny/Tiny 4K can briefly report the previous zoom after changing
+            // FOV. Preserve the intended preset until the camera has caught up.
+            m_zoomPollingPause.start();
+        }
+        emit stateChanged(m_currentState);
+    }
+    return success;
 }
 
 bool CameraController::setFaceAE(bool enabled)
 {
     if (!m_connected || m_v4l2Only) return false;
 
-    return executeCommand(enabled ? "Enable Face AE" : "Disable Face AE", [this, enabled]() {
+    bool success = executeCommand(enabled ? "Enable Face AE" : "Disable Face AE", [this, enabled]() {
         return m_device->cameraSetFaceAER(enabled);
     });
+    if (success) {
+        m_currentState.faceAEEnabled = enabled;
+        emit stateChanged(m_currentState);
+    }
+    return success;
 }
 
 bool CameraController::setFaceFocus(bool enabled)
 {
     if (!m_connected || m_v4l2Only) return false;
 
-    return executeCommand(enabled ? "Enable Face Focus" : "Disable Face Focus", [this, enabled]() {
+    // Face focus selects the subject to prioritize; it does not itself leave
+    // manual lens mode. Ensure the lens can actually follow that subject.
+    if (enabled && !m_currentState.autoFocusEnabled
+            && !setFocusAbsolute(m_currentState.manualFocusValue, true)) {
+        return false;
+    }
+
+    bool success = executeCommand(enabled ? "Enable Face Focus" : "Disable Face Focus", [this, enabled]() {
         return m_device->cameraSetFaceFocusR(enabled);
     });
+    if (success) {
+        m_currentState.faceFocusEnabled = enabled;
+        emit stateChanged(m_currentState);
+    }
+    return success;
 }
 
 bool CameraController::setFocusAbsolute(int position, bool autoFocus)
 {
     if (!m_connected) return false;
     position = qBound(0, position, 100);
+
+    if (!autoFocus && m_currentState.faceFocusEnabled && !m_v4l2Only) {
+        if (!executeCommand("Disable Face Focus", [this]() {
+                return m_device->cameraSetFaceFocusR(false);
+            })) {
+            return false;
+        }
+        m_currentState.faceFocusEnabled = false;
+    }
 
     bool success;
     if (m_v4l2Only) {
@@ -575,13 +741,364 @@ bool CameraController::setFocusAbsolute(int position, bool autoFocus)
         m_currentState.manualFocusValue = position;
         // Keep the in-memory config current: a reconnect (minimize/restore,
         // replug) restores focus from it. Written to disk on the next save,
-        // with the same value saveCurrentStateToConfig() would write.
+        // with the same value saveCameraSettings() would write.
         auto settings = m_config.getSettings();
         settings.focus = autoFocus ? -1 : position;
         m_config.setSettings(settings);
         emit stateChanged(m_currentState);
     }
     return success;
+}
+
+bool CameraController::setTrackingStyle(int style)
+{
+    if (!m_connected || m_v4l2Only || !isOriginalTinyFamily()) return false;
+    style = qBound(static_cast<int>(Device::AiVTrackStandard), style,
+                   static_cast<int>(Device::AiVTrackMotion));
+    bool success = executeCommand("Set tracking style", [this, style]() {
+        return m_device->aiSetTrackingModeR(static_cast<Device::AiVerticalTrackType>(style));
+    });
+    if (success) {
+        m_currentState.trackingStyle = style;
+        auto settings = m_config.getSettings();
+        settings.trackingStyle = style;
+        m_config.setSettings(settings);
+        emit stateChanged(m_currentState);
+    }
+    return success;
+}
+
+void CameraController::readExposure()
+{
+    int32_t shutter = m_currentState.exposure;
+    bool automatic = m_currentState.exposureAuto;
+    m_currentState.exposureModeKnown =
+        m_device->cameraGetExposureAbsolute(shutter, automatic) == 0;
+    if (!m_currentState.exposureModeKnown) return;
+
+    m_currentState.exposureAuto = automatic;
+    if (!automatic || !isTiny4k())
+        m_currentState.exposure = clampToRange(shutter, m_exposureRange, 9, 42);
+}
+
+bool CameraController::setExposure(int shutterTime, bool automatic)
+{
+    if (!m_connected || m_v4l2Only) return false;
+    if (isTiny4k()) {
+        // Firmware 1.2.6.2 can get stuck after a manual or shutter-priority
+        // write. Only request full auto, and verify it through the SDK.
+        if (!automatic || !m_currentState.supportsAutoExposure) return false;
+        const int result = m_device->cameraSetExposureAbsolute(Device::DevShutterTime_Auto, true);
+        readExposure();
+        emit stateChanged(m_currentState);
+        return result == 0 && m_currentState.exposureModeKnown && m_currentState.exposureAuto;
+    }
+    int clamped = clampToRange(shutterTime, m_exposureRange, 9, 42);
+
+    bool success = executeCommand(automatic ? "Enable auto exposure" : "Set exposure",
+                                  [this, clamped, automatic]() {
+        return m_device->cameraSetExposureAbsolute(clamped, automatic);
+    });
+    if (success) {
+        m_currentState.exposureAuto = automatic;
+        m_currentState.exposure = clamped;
+        emit stateChanged(m_currentState);
+    }
+    return success;
+}
+
+bool CameraController::setAntiFlicker(int frequency)
+{
+    if (!m_connected || m_v4l2Only) return false;
+    int clamped = clampToRange(frequency, m_antiFlickerRange, 0, 3);
+    bool success = executeCommand("Set anti-flicker", [this, clamped]() {
+        return m_device->cameraSetAntiFlickR(clamped);
+    });
+    if (success) {
+        m_currentState.antiFlicker = clamped;
+        auto settings = m_config.getSettings();
+        settings.antiFlicker = clamped;
+        m_config.setSettings(settings);
+        emit stateChanged(m_currentState);
+    }
+    return success;
+}
+
+bool CameraController::setGestureControl(int gesture, bool enabled)
+{
+    if (!m_connected || m_v4l2Only || !isOriginalTinyFamily()) return false;
+    const bool success = executeCommand("Set gesture control", [this, gesture, enabled]() {
+        return m_device->aiSetGestureCtrlIndividualR(gesture, enabled);
+    });
+    if (success) {
+        if (gesture == 0) m_currentState.gestureTracking = enabled;
+        if (gesture == 1) m_currentState.gestureZoom = enabled;
+    }
+    return success;
+}
+
+// The bundled Linux SDK 2.1 exports Device::aiSetGestureZoomFactorR(float)
+// but omits it from dev.hpp. A weak reference keeps other SDKs usable.
+extern int32_t setDeviceGestureZoomFactor(Device *, float)
+    asm("_ZN6Device23aiSetGestureZoomFactorREf") __attribute__((weak));
+
+bool CameraController::canSetGestureZoomFactor() const
+{
+    return isTiny4k() && !m_v4l2Only && setDeviceGestureZoomFactor;
+}
+
+bool CameraController::setGestureZoomFactor(double factor)
+{
+    if (!m_connected || !canSetGestureZoomFactor() || !m_currentState.gesturesValid
+            || !(factor >= 1.0 && factor <= 4.0)) return false;
+    const bool success = executeCommand("Set gesture zoom factor", [this, factor]() {
+        return setDeviceGestureZoomFactor(m_device.get(), static_cast<float>(factor));
+    });
+    if (success) m_currentState.gestureZoomFactor = static_cast<float>(factor);
+    return success;
+}
+
+bool CameraController::setHardwareMirror(bool enabled)
+{
+    if (!m_connected || m_v4l2Only || !isTiny4k()) return false;
+    return executeCommand("Set hardware mirror", [this, enabled]() {
+        return m_device->cameraSetImageFlipHorizonU(enabled ? 1 : 0);
+    });
+}
+
+// As with gesture zoom, the bundled Linux SDK exports this Tiny 4K
+// operation without declaring it in the public header.
+extern int32_t setDeviceNoiseReduction(Device *, bool, int)
+    asm("_ZN6Device26cameraSetAudioNoiseReduceREbi") __attribute__((weak));
+
+bool CameraController::canSetNoiseReduction() const
+{
+    return isTiny4k() && !m_v4l2Only && setDeviceNoiseReduction;
+}
+
+bool CameraController::setNoiseReduction(bool enabled)
+{
+    if (!m_connected || !canSetNoiseReduction()) return false;
+    return executeCommand("Set microphone noise reduction", [this, enabled]() {
+        // Tiny 4K firmware uses the level field as the on/off switch.
+        return setDeviceNoiseReduction(m_device.get(), enabled, enabled ? 1 : 0);
+    });
+}
+
+bool CameraController::setMicrophoneDuringSleep(bool enabled)
+{
+    if (!m_connected || m_v4l2Only || !isTiny4k()) return false;
+    return executeCommand("Set sleep microphone", [this, enabled]() {
+        return m_device->cameraSetMicrophoneDuringSleepU(enabled ? 1 : 0);
+    });
+}
+
+bool CameraController::setSleepTimeout(int seconds)
+{
+    if (!m_connected || m_v4l2Only || !isOriginalTinyFamily()) return false;
+    return executeCommand("Set sleep timeout", [this, seconds]() {
+        return m_device->cameraSetSuspendTimeU(seconds);
+    });
+}
+
+bool CameraController::setDeviceAwake(bool awake)
+{
+    if (!m_connected || m_v4l2Only) return false;
+    return executeCommand(awake ? "Wake camera" : "Sleep camera", [this, awake]() {
+        return m_device->cameraSetDevRunStatusR(
+            awake ? Device::DevStatusRun : Device::DevStatusSleep);
+    });
+}
+
+bool CameraController::setAiEnabled(bool enabled)
+{
+    if (!m_connected || m_v4l2Only || !isOriginalTinyFamily()) return false;
+    return executeCommand("Set AI enabled", [this, enabled]() {
+        return m_device->aiSetEnabledR(enabled);
+    });
+}
+
+bool CameraController::setVerticalMode(bool enabled)
+{
+    if (!m_connected || m_v4l2Only || !isTiny4k()) return false;
+    return executeCommand("Set vertical mode", [this, enabled]() {
+        return m_device->cameraSetVerticalModeU(enabled ? 1 : 0);
+    });
+}
+
+bool CameraController::restoreFactorySettings()
+{
+    if (!m_connected || m_v4l2Only) return false;
+    return executeCommand("Restore factory settings", [this]() {
+        return m_device->cameraSetRestoreFactorySettingsR();
+    });
+}
+
+bool CameraController::setCurrentViewAsBootPosition()
+{
+    if (!m_connected || m_v4l2Only || !isOriginalTinyFamily()) return false;
+    float attitude[3] = {};
+    if (!executeCommand("Read gimbal position", [this, &attitude]() {
+            return m_device->gimbalGetAttitudeInfoR(attitude);
+        })) return false;
+    Device::PresetPosInfo preset{};
+    preset.roll = attitude[0];
+    preset.pitch = attitude[1];
+    preset.yaw = attitude[2];
+    // Use Console framing, as for named presets, including native FOVs.
+    preset.zoom = static_cast<float>(magnification(m_currentState.zoom));
+    return executeCommand("Set boot position", [this, preset]() {
+        return m_device->aiSetGimbalBootPosR(preset);
+    });
+}
+
+Device::FovType CameraController::originalTinyFovForZoom(double zoom)
+{
+    const int percent = qRound(zoom * 100.0);
+    for (int mode = Device::FovType86; mode <= Device::FovType65; ++mode) {
+        if (percent == kTinyFovZoom[mode])
+            return static_cast<Device::FovType>(mode);
+    }
+    return Device::FovTypeNull;
+}
+
+static void setPresetName(Device::PresetPosInfo &preset, QString name)
+{
+    // Hardware names are limited in bytes. Keep UTF-8 characters intact.
+    while (name.toUtf8().size() >= static_cast<int>(sizeof(preset.name)))
+        name.chop(name.back().isLowSurrogate() ? 2 : 1);
+    const auto bytes = name.toUtf8();
+    std::memset(preset.name, 0, sizeof(preset.name));
+    preset.name_len = bytes.size();
+    std::memcpy(preset.name, bytes.constData(), bytes.size());
+}
+
+bool CameraController::renameHardwarePreset(int id, const QString &name)
+{
+    if (!m_connected || m_v4l2Only || !isTiny4k() || id < 0 || id >= 3) return false;
+    // The dedicated rename command is Tiny 2 only. Re-save the original
+    // slot on Tiny 4K without sampling the camera's current position.
+    return executeCommand("Rename hardware preset", [this, id, name]() -> int32_t {
+        Device::PresetPosInfo preset{};
+        int32_t result = m_device->aiGetGimbalPresetInfoWithIdR(&preset, id);
+        if (result != 0) return result;
+        preset.id = id;
+        setPresetName(preset, name);
+        return m_device->aiAddGimbalPresetR(&preset);
+    });
+}
+
+bool CameraController::deleteHardwarePreset(int id)
+{
+    if (!m_connected || m_v4l2Only || !isTiny4k() || id < 0 || id >= 3) return false;
+    return executeCommand("Clear hardware preset", [this, id]() {
+        return m_device->aiDelGimbalPresetR(id);
+    });
+}
+
+bool CameraController::saveHardwarePreset(int id, CameraState &state, const QString &name)
+{
+    if (!m_connected || m_v4l2Only || !isTiny4k()) return false;
+    float attitude[3] = {};
+    if (!executeCommand("Read gimbal position", [this, &attitude]() {
+            return m_device->gimbalGetAttitudeInfoR(attitude);
+        })) return false;
+
+    Device::PresetPosInfo preset{};
+    preset.id = id;
+    preset.roll = attitude[0];
+    preset.pitch = attitude[1];
+    preset.yaw = attitude[2];
+    // cameraGetZoomAbsoluteR can still report the last manual zoom after
+    // a native FOV change. Use the same framing as the Console.
+    preset.zoom = static_cast<float>(magnification(state.zoom));
+    setPresetName(preset, name);
+    if (!executeCommand("Save hardware preset", [this, &preset]() {
+            return m_device->aiAddGimbalPresetR(&preset);
+        })) return false;
+
+    // Keep an accurate fallback even when the gimbal moved outside the app.
+    state.pan = qBound(-1.0, attitude[2] / 120.0, 1.0);
+    state.tilt = qBound(-1.0, attitude[1] / 90.0, 1.0);
+    return true;
+}
+
+void CameraController::recallImagePreset(const Config::CameraSettings::ImagePreset &preset)
+{
+    if (!m_connected || !preset.defined) return;
+    if (!m_v4l2Only) {
+        setHDR(preset.hdrEnabled);
+        // Custom zoom belongs to the position preset, not a native FOV.
+        if (preset.fovMode != Device::FovTypeNull) setFOV(preset.fovMode);
+        setFaceAE(preset.faceAE);
+        setFaceFocus(preset.faceFocus);
+    }
+    setBrightnessAuto(false);
+    setContrastAuto(false);
+    setSaturationAuto(false);
+    setBrightness(preset.brightness);
+    setContrast(preset.contrast);
+    setSaturation(preset.saturation);
+    if (preset.whiteBalance == Device::DevWhiteBalanceManual)
+        setWhiteBalanceManual(preset.whiteBalanceKelvin);
+    else
+        setWhiteBalance(preset.whiteBalance);
+    saveCameraSettings();
+}
+
+void CameraController::recallPositionPreset(int id, double pan, double tilt, double zoom)
+{
+    if (!m_connected) return;
+    if (!m_v4l2Only && isTiny4k()) {
+        // aiTrgGimbalPresetR applies a different zoom scale and can override
+        // a subsequent zoom command. Read just the stored angles instead.
+        Device::PresetPosInfo preset{};
+        if (m_device->aiGetGimbalPresetInfoWithIdR(&preset, id) == 0) {
+            pan = preset.yaw / 120.0;
+            tilt = preset.pitch / 90.0;
+        }
+        setPanTilt(pan, tilt);
+        const auto fov = originalTinyFovForZoom(zoom);
+        if (fov != Device::FovTypeNull) {
+            setFOV(fov);
+            return;
+        }
+    } else {
+        setPanTilt(pan, tilt);
+    }
+    setZoom(zoom);
+}
+
+bool CameraController::setGimbalSpeed(double pitch, double pan)
+{
+    if (!m_connected || m_v4l2Only || !isOriginalTinyFamily()) return false;
+    return executeCommand("Set gimbal speed", [this, pitch, pan]() {
+        return m_device->aiSetGimbalSpeedCtrlR(pitch, pan, 0.0);
+    });
+}
+
+bool CameraController::setTiny4kGain(int value)
+{
+    if (!m_connected || !isTiny4k()) return false;
+    V4l2Backend backend;
+    if (!backend.open(m_device->videoDevPath())) return false;
+    int clamped = clampToRange(value, m_gainRange, 1, 48);
+    bool success = backend.setGain(clamped);
+    if (success) m_currentState.gain = clamped;
+    return success;
+}
+
+bool CameraController::setTiny4kBacklightCompensation(int value)
+{
+    if (!m_connected || m_v4l2Only || !isTiny4k() || !m_backlightRange.valid) return false;
+    V4l2Backend backend;
+    if (!backend.open(m_device->videoDevPath())) return false;
+    int clamped = clampToRange(value, m_backlightRange, 0, 18);
+    if (!backend.setBacklightCompensation(clamped)) return false;
+    const int applied = backend.getBacklightCompensation();
+    if (applied < 0) return false;
+    m_currentState.backlightCompensation = applied;
+    return applied == clamped;
 }
 
 bool CameraController::setBrightness(int value)
@@ -642,6 +1159,40 @@ bool CameraController::setSaturation(int value)
     }
     if (success) {
         m_currentState.saturation = clamped;
+        emit stateChanged(m_currentState);
+    }
+    return success;
+}
+
+bool CameraController::setHue(int value)
+{
+    if (!m_connected || m_v4l2Only) return false;
+    int clamped = clampToRange(value, m_hueRange, 0, 100);
+    bool success = executeCommand("Set Hue", [this, clamped]() {
+        return m_device->cameraSetImageHueR(clamped);
+    });
+    if (success) {
+        m_currentState.hue = clamped;
+        auto settings = m_config.getSettings();
+        settings.hue = clamped;
+        m_config.setSettings(settings);
+        emit stateChanged(m_currentState);
+    }
+    return success;
+}
+
+bool CameraController::setSharpness(int value)
+{
+    if (!m_connected || m_v4l2Only) return false;
+    int clamped = clampToRange(value, m_sharpnessRange, 0, 100);
+    bool success = executeCommand("Set Sharpness", [this, clamped]() {
+        return m_device->cameraSetImageSharpR(clamped);
+    });
+    if (success) {
+        m_currentState.sharpness = clamped;
+        auto settings = m_config.getSettings();
+        settings.sharpness = clamped;
+        m_config.setSettings(settings);
         emit stateChanged(m_currentState);
     }
     return success;
@@ -768,7 +1319,7 @@ bool CameraController::executeCommand(const QString &description, std::function<
     return true;
 }
 
-void CameraController::updateState()
+void CameraController::updateState(bool includeImageControls)
 {
     if (!m_connected) return;
 
@@ -781,32 +1332,64 @@ void CameraController::updateState()
 
     m_currentState.aiMode = status.tiny.ai_mode;
     m_currentState.aiSubMode = status.tiny.ai_sub_mode;
-    m_currentState.zoomRatio = status.tiny.zoom_ratio;
-    // Derive zoom float from zoom_ratio (100 = 1.0x, 200 = 2.0x)
-    if (status.tiny.zoom_ratio >= 100 && status.tiny.zoom_ratio <= 200) {
-        m_currentState.zoom = status.tiny.zoom_ratio / 100.0;
-    } else {
-        qDebug() << "CameraController: unexpected zoom_ratio" << status.tiny.zoom_ratio
-                 << "— keeping previous zoom" << m_currentState.zoom;
+    // The Tiny 4K zoom getter can retain the previous manual setting after
+    // an FOV change. The status offset catches up after the lens settles.
+    const bool zoomPollingPaused =
+        isOriginalTinyFamily() && m_zoomPollingPause.isValid() && m_zoomPollingPause.elapsed() < 3000;
+    if (!zoomPollingPaused) {
+        if (isOriginalTinyFamily() && status.tiny.zoom_ratio <= 100) {
+            m_currentState.zoom = 1.0
+                + static_cast<double>(status.tiny.zoom_ratio) / 100.0;
+            m_currentState.zoomRatio = qRound(m_currentState.zoom * 100.0);
+        } else {
+            float zoom = 1.0f;
+            if (m_device->cameraGetZoomAbsoluteR(zoom) == 0
+                    && zoom >= 1.0f && zoom <= 2.0f) {
+                m_currentState.zoom = zoom;
+                m_currentState.zoomRatio = qRound(zoom * 100.0f);
+            }
+        }
     }
     m_currentState.hdrEnabled = status.tiny.hdr;
     m_currentState.faceAEEnabled = status.tiny.face_ae;
     m_currentState.faceFocusEnabled = status.tiny.face_auto_focus;
     m_currentState.autoFocusEnabled = status.tiny.auto_focus;
     m_currentState.manualFocusValue = status.tiny.manual_focus_value;
-    m_currentState.fovMode = status.tiny.fov;
+    if (!zoomPollingPaused && status.tiny.fov >= Device::FovType86
+            && status.tiny.fov <= Device::FovTypeNull) {
+        m_currentState.fovMode = status.tiny.fov;
+    }
     m_currentState.devStatus = status.tiny.dev_status;
-    m_currentState.autoFramingEnabled = (m_currentState.aiMode != Device::AiWorkModeNone);
+    if (isTiny4k()) {
+        m_currentState.sleepSeconds = std::max<int>(0, status.tiny.auto_sleep_time);
+        m_currentState.sleepMicrophone = status.tiny.sleep_micro != 0;
+        m_currentState.noiseReduction = status.tiny.noise_cancellation != 0;
+        m_currentState.portrait = status.tiny.vertical != 0;
+        m_currentState.hardwareMirror = status.tiny.image_flip_hor != 0;
+        if (includeImageControls) {
+            Device::AiStatus ai{};
+            m_currentState.gesturesValid = m_device->aiGetAiStatusR(&ai) == 0;
+            if (m_currentState.gesturesValid) {
+                m_currentState.gestureTracking = ai.gesture_target;
+                m_currentState.gestureZoom = ai.gesture_zoom;
+                m_currentState.gestureZoomFactor = ai.gesture_zoom_factor;
+            }
+        }
+    }
+    m_currentState.autoFramingEnabled = isOriginalTinyFamily()
+        ? status.tiny.ai_target != 0
+        : m_currentState.aiMode != Device::AiWorkModeNone;
     m_currentState.trackSpeedMode = status.tiny.ai_tracker_speed;
     m_currentState.audioAutoGainEnabled = status.tiny.audio_auto_gain;
 
+    if (includeImageControls) {
     // Image controls - read current values from camera
     // Note: Preserve auto mode flags - camera doesn't have concept of "auto" for these
     bool preservedBrightnessAuto = m_currentState.brightnessAuto;
     bool preservedContrastAuto = m_currentState.contrastAuto;
     bool preservedSaturationAuto = m_currentState.saturationAuto;
 
-    int32_t brightness, contrast, saturation;
+    int32_t brightness, contrast, saturation, hue, sharpness;
     Device::DevWhiteBalanceType wbType;
     int32_t wbParam;
 
@@ -819,6 +1402,24 @@ void CameraController::updateState()
     if (m_device->cameraGetImageSaturationR(saturation) == 0) {
         m_currentState.saturation = clampToRange(saturation, m_saturationRange, 0, 255);
     }
+    if (m_device->cameraGetImageHueR(hue) == 0)
+        m_currentState.hue = clampToRange(hue, m_hueRange, 0, 100);
+    if (m_device->cameraGetImageSharpR(sharpness) == 0)
+        m_currentState.sharpness = clampToRange(sharpness, m_sharpnessRange, 0, 100);
+
+    readExposure();
+    if (isTiny4k()) {
+        V4l2Backend backend;
+        if (backend.open(m_device->videoDevPath())) {
+            int value = backend.getGain();
+            if (value >= 0) m_currentState.gain = value;
+            value = backend.getBacklightCompensation();
+            if (value >= 0) m_currentState.backlightCompensation = value;
+        }
+    }
+    int32_t antiFlicker = m_currentState.antiFlicker;
+    if (m_device->cameraGetAntiFlickR(antiFlicker) == 0)
+        m_currentState.antiFlicker = antiFlicker;
     if (m_device->cameraGetWhiteBalanceR(wbType, wbParam) == 0) {
         m_currentState.whiteBalance = static_cast<int>(wbType);
         if (wbType == Device::DevWhiteBalanceManual) {
@@ -838,6 +1439,7 @@ void CameraController::updateState()
     } else {
         m_lastRequestedWhiteBalance = m_currentState.whiteBalance;
     }
+    }
 
     emit stateChanged(m_currentState);
 }
@@ -856,9 +1458,15 @@ bool CameraController::loadConfig(std::vector<Config::ValidationError> &errors)
 
 bool CameraController::saveConfig()
 {
-    // Update config with current camera state before saving
-    saveCurrentStateToConfig();
     return m_config.save();
+}
+
+void CameraController::applyImageOverrides()
+{
+    const auto settings = m_config.getSettings();
+    if (settings.hue) setHue(*settings.hue);
+    if (settings.sharpness) setSharpness(*settings.sharpness);
+    if (settings.antiFlicker) setAntiFlicker(*settings.antiFlicker);
 }
 
 void CameraController::applyConfigToCamera()
@@ -880,7 +1488,7 @@ void CameraController::applyConfigToCamera()
     setFaceFocus(settings.faceFocus);
     setZoom(settings.zoom);
     setPanTilt(settings.pan, settings.tilt);
-    if (settings.focus >= 0) {
+    if (settings.focus >= 0 && !settings.faceFocus) {
         setFocusAbsolute(settings.focus, false);
     } else {
         setFocusAbsolute(0, true);
@@ -892,11 +1500,14 @@ void CameraController::applyConfigToCamera()
         setTrackSpeed(settings.trackSpeed);
         setAudioAutoGain(settings.audioAutoGain);
     }
+    if (isOriginalTinyFamily())
+        setTrackingStyle(settings.trackingStyle);
 
     // Image controls
     setBrightness(settings.brightness);
     setContrast(settings.contrast);
     setSaturation(settings.saturation);
+    applyImageOverrides();
     if (settings.whiteBalance == static_cast<int>(Device::DevWhiteBalanceManual)) {
         setWhiteBalanceManual(settings.whiteBalanceKelvin);
     } else {
@@ -923,30 +1534,21 @@ void CameraController::applyCurrentStateToCamera(const CameraState &uiState)
     beginSettling(3500);
 
     // Apply the current UI state to camera (respects user changes)
-    const bool framingOn = enableAutoFraming(uiState.autoFramingEnabled)
-                           && uiState.autoFramingEnabled;
-
-    // Focus is not part of the UI state, so restore it from config. Turning
-    // auto-framing on already switched to auto focus; in V4L2 mode or when
-    // that failed, nothing did.
-    if (!framingOn) {
-        int focus = m_config.getSettings().focus;
-        if (focus >= 0) {
-            setFocusAbsolute(focus, false);
-        } else {
-            setFocusAbsolute(m_currentState.manualFocusValue, true);
-        }
-    }
+    enableAutoFraming(uiState.autoFramingEnabled);
     if (isTiny2Family()) {
         setAiMode(uiState.aiMode, uiState.aiSubMode);
         setAutoZoom(uiState.autoZoomEnabled);
         setTrackSpeed(uiState.trackSpeedMode);
         setAudioAutoGain(uiState.audioAutoGainEnabled);
     }
+    if (isOriginalTinyFamily())
+        setTrackingStyle(uiState.trackingStyle);
     setHDR(uiState.hdrEnabled);
     setFOV(uiState.fovMode);
     setFaceAE(uiState.faceAEEnabled);
     setFaceFocus(uiState.faceFocusEnabled);
+    setFocusAbsolute(uiState.manualFocusValue,
+                     uiState.autoFocusEnabled || uiState.faceFocusEnabled);
     setZoom(uiState.zoom);
     setPanTilt(uiState.pan, uiState.tilt);
 
@@ -954,6 +1556,7 @@ void CameraController::applyCurrentStateToCamera(const CameraState &uiState)
     setBrightness(uiState.brightness);
     setContrast(uiState.contrast);
     setSaturation(uiState.saturation);
+    applyImageOverrides();
     if (uiState.whiteBalance == static_cast<int>(Device::DevWhiteBalanceManual)) {
         setWhiteBalanceManual(uiState.whiteBalanceKelvin);
     } else {
@@ -961,15 +1564,21 @@ void CameraController::applyCurrentStateToCamera(const CameraState &uiState)
     }
 }
 
-void CameraController::saveCurrentStateToConfig()
+bool CameraController::saveCameraSettings()
 {
+    // A disconnected controller contains zeroes or the previous device's state.
+    if (!m_connected) return false;
+
     // Get current settings to preserve app settings (like startMinimized)
     Config::CameraSettings settings = m_config.getSettings();
 
     // Update only camera-related settings from current state
     settings.faceTracking = m_currentState.autoFramingEnabled;
     settings.hdr = m_currentState.hdrEnabled;
-    settings.fov = m_currentState.fovMode;
+    if (m_currentState.fovMode >= Device::FovType86
+            && m_currentState.fovMode <= Device::FovType65) {
+        settings.fov = m_currentState.fovMode;
+    }
     settings.faceAE = m_currentState.faceAEEnabled;
     settings.faceFocus = m_currentState.faceFocusEnabled;
     settings.zoom = qBound(1.0, m_currentState.zoom, 2.0);
@@ -993,6 +1602,7 @@ void CameraController::saveCurrentStateToConfig()
     settings.focus = m_currentState.autoFocusEnabled ? -1 : m_currentState.manualFocusValue;
 
     m_config.setSettings(settings);
+    return saveConfig();
 }
 
 bool CameraController::hasGimbal() const
@@ -1021,6 +1631,17 @@ bool CameraController::isTiny2Family() const
            m_cameraInfo.productType == ObsbotProdTinySE;
 }
 
+bool CameraController::isOriginalTinyFamily() const
+{
+    return m_cameraInfo.productType == ObsbotProdTiny ||
+           m_cameraInfo.productType == ObsbotProdTiny4k;
+}
+
+bool CameraController::isTiny4k() const
+{
+    return m_cameraInfo.productType == ObsbotProdTiny4k;
+}
+
 void CameraController::refreshControlRanges()
 {
     if (!m_device) {
@@ -1044,7 +1665,26 @@ void CameraController::refreshControlRanges()
     fetchRange(&Device::cameraGetRangeImageBrightnessR, m_brightnessRange);
     fetchRange(&Device::cameraGetRangeImageContrastR, m_contrastRange);
     fetchRange(&Device::cameraGetRangeImageSaturationR, m_saturationRange);
+    fetchRange(&Device::cameraGetRangeImageHueR, m_hueRange);
+    fetchRange(&Device::cameraGetRangeImageSharpR, m_sharpnessRange);
+    fetchRange(&Device::cameraGetRangeExposureAbsolute, m_exposureRange);
+    fetchRange(&Device::cameraGetRangeAntiFlickR, m_antiFlickerRange);
     fetchRange(&Device::cameraGetRangeWhiteBalanceR, m_whiteBalanceKelvinRange);
+
+    m_backlightRange = {};
+    m_currentState.supportsAutoExposure = false;
+    if (isTiny4k()) {
+        V4l2Backend backend;
+        if (backend.open(m_device->videoDevPath())) {
+            auto convert = [](V4l2Backend::ControlRange range) {
+                return ParamRange{range.min, range.max, range.step,
+                                  range.defaultValue, range.valid};
+            };
+            m_currentState.supportsAutoExposure = backend.supportsAutoExposure();
+            m_gainRange = convert(backend.getGainRange());
+            m_backlightRange = convert(backend.getBacklightCompensationRange());
+        }
+    }
 
     m_supportedWhiteBalanceTypes.clear();
     std::vector<int32_t> wbList;
@@ -1067,9 +1707,16 @@ void CameraController::refreshControlRanges()
 
 void CameraController::resetControlRanges()
 {
+    m_zoomPollingPause.invalidate();
     m_brightnessRange = {};
     m_contrastRange = {};
     m_saturationRange = {};
+    m_hueRange = {};
+    m_sharpnessRange = {};
+    m_exposureRange = {};
+    m_antiFlickerRange = {};
+    m_gainRange = {};
+    m_backlightRange = {};
     m_whiteBalanceKelvinRange = {};
     m_supportedWhiteBalanceTypes.clear();
     m_whiteBalanceFallbackActive = false;

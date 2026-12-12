@@ -166,6 +166,10 @@ The build script automatically:
 - OBSBOT Tiny 2 family cameras expose additional controls (voice command toggles, LED brightness, microphone pickup distance) through the SDK.
 - The desktop app keeps these switches hidden so other models don’t surface unusable options. Advanced users can experiment via the CLI/SDK if needed.
 
+### Tiny 4K controls
+- **Console → Reset Gimbal** centers the camera. Turn off AI tracking first.
+- **Console → Set Initial Position** saves the current camera angle and zoom for startup after confirmation.
+
 ### System Tray
 - Click **X** button to minimize to tray (doesn't quit)
 - Click tray icon to show/hide window

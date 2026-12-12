@@ -857,14 +857,15 @@ bool CameraController::setCurrentViewAsBootPosition()
 {
     if (!m_connected || m_v4l2Only || !isOriginalTinyFamily()) return false;
     float attitude[3] = {};
-    if (m_device->gimbalGetAttitudeInfoR(attitude) != 0) return false;
-    float zoom = 1.0f;
-    if (m_device->cameraGetZoomAbsoluteR(zoom) != 0) return false;
+    if (!executeCommand("Read gimbal position", [this, &attitude]() {
+            return m_device->gimbalGetAttitudeInfoR(attitude);
+        })) return false;
     Device::PresetPosInfo preset{};
     preset.roll = attitude[0];
     preset.pitch = attitude[1];
     preset.yaw = attitude[2];
-    preset.zoom = zoom;
+    // Use Console framing, as for named presets, including native FOVs.
+    preset.zoom = static_cast<float>(m_currentState.zoom);
     return executeCommand("Set boot position", [this, preset]() {
         return m_device->aiSetGimbalBootPosR(preset);
     });

@@ -109,6 +109,8 @@ private:
     QLabel *m_focusLabel;
     QCheckBox *m_faceFocusCheckBox;
     QLabel *m_positionLabel;
+    QPushButton *m_resetGimbal;
+    QPushButton *m_saveBootPosition;
     QWidget *m_ptzContainer;
 
     // Unified command throttle — coalesces all manual control changes

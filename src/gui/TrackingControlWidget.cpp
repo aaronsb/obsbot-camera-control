@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <QFont>
 #include <QLabel>
+#include <QMessageBox>
 #include <dev/dev.hpp>
 
 TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidget *parent)
@@ -240,6 +241,23 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     positionFont.setPointSizeF(std::max(1.0, positionFont.pointSizeF() - 1.0));
     m_positionLabel->setFont(positionFont);
     ptzGroupLayout->addWidget(m_positionLabel);
+    QHBoxLayout *gimbalActions = new QHBoxLayout();
+    m_resetGimbal = new QPushButton(tr("Reset Gimbal"), this);
+    m_resetGimbal->setToolTip(tr("Center the camera without changing zoom"));
+    connect(m_resetGimbal, &QPushButton::clicked, this, [this]() {
+        m_dirtyPanTilt = false;
+        m_controller->centerView();
+    });
+    gimbalActions->addWidget(m_resetGimbal);
+    m_saveBootPosition = new QPushButton(tr("Set Initial Position"), this);
+    connect(m_saveBootPosition, &QPushButton::clicked, this, [this]() {
+        if (QMessageBox::question(this, tr("Set Initial Position"),
+                tr("Use the current position and zoom when the camera starts?"),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+            m_controller->setCurrentViewAsBootPosition();
+    });
+    gimbalActions->addWidget(m_saveBootPosition);
+    ptzGroupLayout->addLayout(gimbalActions);
     ptzGroupLayout->addWidget(zoomControls);
 
     ptzContainerLayout->addWidget(ptzGroupBox);
@@ -609,6 +627,11 @@ void TrackingControlWidget::updatePTZControlsState()
     const bool tracking = m_trackingCheckBox->isChecked();
 
     // Manual pan/tilt fights the tracker, so the pad is off while tracking.
+    const bool originalTiny = m_controller->hasOriginalTinyCapabilities()
+        && !m_controller->isV4l2Only();
+    m_resetGimbal->setVisible(originalTiny);
+    m_saveBootPosition->setVisible(originalTiny);
+    m_resetGimbal->setEnabled(!tracking);
     m_xyPad->setEnabled(!tracking);
     m_positionLabel->setEnabled(!tracking);
 

@@ -19,7 +19,6 @@
 class GlobalShortcuts;
 class PreviewWindow;
 class QSplitter;
-class QStackedWidget;
 class QTabWidget;
 class QFrame;
 class QWidget;
@@ -81,6 +80,7 @@ private:
     void detachPreviewToWindow();
     void attachPreviewToPanel();
     void updatePreviewControls();
+    void setPreviewPanelVisible(bool visible);
     void updateStatusBanner(bool connected);
     QString currentVirtualCameraDevicePath() const;
     void updateVirtualCameraAvailability(const QString &devicePath);
@@ -114,8 +114,7 @@ private:
     QLabel *m_statusChip;
     QSplitter *m_splitter;
     QFrame *m_previewCard;
-    QStackedWidget *m_previewStack;
-    QLabel *m_previewPlaceholder;
+    QVBoxLayout *m_previewLayout;
     QFrame *m_controlCard;
     QTabWidget *m_tabWidget;
     QFrame *m_statusBanner;
@@ -142,12 +141,9 @@ private:
     // Track preview state before minimize
     bool m_previewStateBeforeMinimize;
     bool m_previewDetached;
-    bool m_widthLocked;
-    int m_dockedMinWidth;
-    int m_previewCardMinWidth;
-    int m_previewCardMaxWidth;
-    QSize m_preDetachSize;
-    QList<int> m_preDetachSplitter;
+    QSize m_controlsSize;
+    QSize m_dockedSize;
+    int m_previewWidth = 900;
 
     // System tray
     QSystemTrayIcon *m_trayIcon;

@@ -21,7 +21,7 @@
 #include <QStyle>
 #include <QScrollArea>
 #include <QSplitter>
-#include <QStackedWidget>
+#include <QScreen>
 #include <QTabWidget>
 #include <QSpacerItem>
 #include <QSizePolicy>
@@ -142,16 +142,19 @@ QString modprobeCommandForDevice(const QString &devicePath)
         .arg(videoNr);
 }
 
+QSize normalSize(const QWidget *widget)
+{
+    if (!widget->isMaximized() && !widget->isFullScreen()) return widget->size();
+    const QSize normal = widget->normalGeometry().size();
+    return normal.isEmpty() ? widget->size() : normal;
+}
+
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , m_previewStateBeforeMinimize(false)
     , m_previewDetached(false)
-    , m_widthLocked(false)
-    , m_dockedMinWidth(0)
-    , m_previewCardMinWidth(0)
-    , m_previewCardMaxWidth(QWIDGETSIZE_MAX)
     , m_virtualCameraCheckbox(nullptr)
     , m_virtualCameraDeviceEdit(nullptr)
     , m_virtualCameraResolutionCombo(nullptr)
@@ -245,9 +248,9 @@ void MainWindow::setupUI()
     m_previewCard = new QFrame(m_splitter);
     m_previewCard->setObjectName("previewCard");
     m_previewCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    QVBoxLayout *previewLayout = new QVBoxLayout(m_previewCard);
-    previewLayout->setContentsMargins(16, 16, 16, 16);
-    previewLayout->setSpacing(12);
+    m_previewLayout = new QVBoxLayout(m_previewCard);
+    m_previewLayout->setContentsMargins(16, 16, 16, 16);
+    m_previewLayout->setSpacing(12);
 
     auto *previewHeader = new QFormLayout();
     previewHeader->setContentsMargins(0, 0, 0, 0);
@@ -275,11 +278,7 @@ void MainWindow::setupUI()
     connect(m_detachPreviewButton, &QPushButton::toggled,
             this, &MainWindow::onDetachPreviewToggled);
     previewActions->addWidget(m_detachPreviewButton);
-    previewLayout->addLayout(previewHeader);
-
-    m_previewStack = new QStackedWidget(m_previewCard);
-    m_previewStack->setObjectName("previewStack");
-    previewLayout->addWidget(m_previewStack, 1);
+    m_previewLayout->addLayout(previewHeader);
 
     m_previewWidget = new CameraPreviewWidget();
     m_previewWidget->setVirtualCameraStreamer(m_virtualCameraStreamer);
@@ -294,15 +293,8 @@ void MainWindow::setupUI()
         previewHeader->addRow(previewActions);
     }
 
-    m_previewStack->addWidget(m_previewWidget);
-
-    m_previewPlaceholder = new QLabel(tr("Preview not active.\nUse \"Start Preview\" to view the camera."), m_previewCard);
-    m_previewPlaceholder->setObjectName("previewPlaceholder");
-    m_previewPlaceholder->setAlignment(Qt::AlignCenter);
-    m_previewPlaceholder->setWordWrap(true);
-    m_previewPlaceholder->setMinimumHeight(240);
-    m_previewStack->addWidget(m_previewPlaceholder);
-    m_previewStack->setCurrentWidget(m_previewPlaceholder);
+    m_previewLayout->addWidget(m_previewWidget, 1);
+    m_previewCard->hide();
 
     // Control column: status and tab bar stay fixed; each tab scrolls itself.
     m_controlCard = new QFrame(m_splitter);
@@ -635,22 +627,14 @@ void MainWindow::setupUI()
     updateStatusBanner(false);
     updatePreviewControls();
 
-    m_previewCardMinWidth = m_previewCard->minimumWidth();
-    m_previewCardMaxWidth = m_previewCard->maximumWidth();
-    // The splitter must respect the entire tab bar and the widest page.
+    // Keep every tab accessible even with the preview column hidden.
     m_controlCard->setMinimumWidth(m_controlCard->minimumSizeHint().width());
-    m_dockedMinWidth = minimumSizeHint().width();
-    // Minimum 720×480: preview + controls + margins/splitter
-    const int minWindowWidth = 720;
-    const int minWindowHeight = 480;
-    setMinimumSize(std::max(m_dockedMinWidth, minWindowWidth), minWindowHeight);
-    setMaximumWidth(QWIDGETSIZE_MAX);
-
-    const int desiredWidth = 1600;
-    const int desiredHeight = 900;
-    const int width = std::max(m_dockedMinWidth, desiredWidth);
-    const int height = std::max(sizeHint().height(), desiredHeight);
-    resize(width, height);
+    setMinimumHeight(480);
+    const auto margins = m_mainLayout->contentsMargins();
+    const int controlsWidth = std::max(640, m_controlCard->minimumWidth());
+    const QSize defaults(controlsWidth + margins.left() + margins.right(), std::max(sizeHint().height(), 900));
+    const QSize available = screen()->availableGeometry().size();
+    resize(defaults.boundedTo(available));
 }
 
 void MainWindow::applyModernStyle()
@@ -685,8 +669,6 @@ void MainWindow::applyModernStyle()
     const QColor connectedStatusColor = QColor(QStringLiteral("#22c55e"));
 
     const QColor warningColor = blendColors(highlight, text, 0.75);
-    const QColor previewPlaceholderText = blendColors(text, cardBackground, 0.20);
-    const QColor previewPlaceholderBorder = withAlphaF(blendColors(text, cardBackground, 0.2), 0.35);
 
     const QString style = QStringLiteral(R"(
         QFrame#previewCard, QFrame#controlCard {
@@ -704,7 +686,7 @@ void MainWindow::applyModernStyle()
             border: 1px solid %6;
         }
         QLabel#deviceInfoLabel, QLabel#footerStatus {
-            color: %14;
+            color: %12;
         }
         QLabel#deviceInfoLabel {
             font-weight: 600;
@@ -722,12 +704,6 @@ void MainWindow::applyModernStyle()
             color: %11;
             font-weight: 600;
         }
-        QLabel#previewPlaceholder {
-            color: %12;
-            border: 1px dashed %13;
-            border-radius: 12px;
-            padding: 28px;
-        }
         QTabWidget#controlTabs::pane {
             border: none;
             margin-top: 10px;
@@ -744,8 +720,6 @@ void MainWindow::applyModernStyle()
         .arg(toCssColor(connectedStatusColor))
         .arg(toCssColor(accentChipText))
         .arg(toCssColor(warningColor))
-        .arg(toCssColor(previewPlaceholderText))
-        .arg(toCssColor(previewPlaceholderBorder))
         .arg(toCssColor(text));
 
     setStyleSheet(style);
@@ -769,125 +743,65 @@ bool MainWindow::event(QEvent *event)
     return handled;
 }
 
+void MainWindow::setPreviewPanelVisible(bool visible)
+{
+    if (visible == !m_previewCard->isHidden()) return;
+
+    const bool canResize = !isMaximized() && !isFullScreen();
+    const QSize available = screen()->availableGeometry().size();
+    if (visible) {
+        m_controlsSize = normalSize(this);
+        const int handle = m_splitter->handleWidth();
+        const QSize initial(width() + handle + m_previewWidth, height());
+        const QSize target = (m_dockedSize.isEmpty() ? initial : m_dockedSize).boundedTo(available);
+        m_previewCard->show();
+        // Let Qt update the splitter minimum and reparent the OpenGL surface first.
+        QTimer::singleShot(50, this, [this, target, handle]() {
+            if (m_previewCard->isHidden()) return;
+            if (!isMaximized() && !isFullScreen())
+                resize(target);
+            const auto margins = m_mainLayout->contentsMargins();
+            const int space = width() - margins.left() - margins.right() - handle;
+            const int preview = std::min(m_previewWidth, space - m_controlCard->minimumWidth());
+            m_splitter->setSizes({std::max(1, preview), space - preview});
+        });
+    } else {
+        m_dockedSize = normalSize(this);
+        if (canResize && m_previewCard->width() > 0)
+            m_previewWidth = m_previewCard->width();
+        m_previewCard->hide();
+        // Drop the docked minimum width before restoring the controls-only size.
+        m_splitter->refresh();
+        m_mainLayout->activate();
+        layout()->activate();
+        if (canResize)
+            resize(m_controlsSize.boundedTo(available));
+    }
+}
+
 void MainWindow::detachPreviewToWindow()
 {
-    if (m_previewDetached) {
-        return;
-    }
+    if (m_previewDetached || m_previewCard->isHidden()) return;
 
-    m_preDetachSize = size();
-    m_preDetachSplitter = m_splitter->sizes();
-
-#ifdef OBSBOT_DEBUG_GEOMETRY
-    qDebug() << "DETACH: saving" << m_preDetachSize << "splitter" << m_preDetachSplitter;
-#endif
-
-    if (m_previewStack->indexOf(m_previewWidget) != -1) {
-        m_previewStack->removeWidget(m_previewWidget);
-    }
-
-    m_previewWidget->setControlsVisible(false);
-    m_previewWidget->setParent(nullptr);
+    setPreviewPanelVisible(false);
+    m_previewDetached = true;
     m_previewWindow->setPreviewWidget(m_previewWidget);
-    m_previewWidget->show();
     m_previewWindow->show();
     m_previewWindow->raise();
     m_previewWindow->activateWindow();
-
-    m_previewStack->setCurrentWidget(m_previewPlaceholder);
-    m_previewCard->setMinimumWidth(0);
-    m_previewCard->setMaximumWidth(0);
-    m_previewCard->hide();
-    QList<int> sizes;
-    const int controlWidth = std::max(m_controlCard->minimumWidth(), m_controlCard->sizeHint().width());
-    sizes << 0 << controlWidth;
-    m_splitter->setSizes(sizes);
-
-    const int margins = m_mainLayout->contentsMargins().left() + m_mainLayout->contentsMargins().right();
-    const int targetWidth = margins + controlWidth + m_splitter->handleWidth();
-    setMinimumWidth(targetWidth);
-    setMaximumWidth(targetWidth);
-    resize(targetWidth, height());
-    m_widthLocked = true;
-    m_previewDetached = true;
-
-#ifdef OBSBOT_DEBUG_GEOMETRY
-    qDebug() << "DETACH done: main window" << size() << "pos" << pos()
-             << "popout" << m_previewWindow->size() << "pos" << m_previewWindow->pos();
-#endif
 }
 
 void MainWindow::attachPreviewToPanel()
 {
-    if (!m_previewDetached) {
-        m_previewCard->setMinimumWidth(m_previewCardMinWidth);
-        m_previewCard->setMaximumWidth(m_previewCardMaxWidth);
-        m_previewCard->show();
-        if (m_widthLocked) {
-            m_widthLocked = false;
-            setMinimumWidth(m_dockedMinWidth);
-            setMaximumWidth(QWIDGETSIZE_MAX);
-            resize(std::max(width(), m_dockedMinWidth), height());
-        }
-        if (m_previewStack->indexOf(m_previewWidget) == -1) {
-            m_previewStack->insertWidget(0, m_previewWidget);
-        }
-        return;
-    }
+    if (!m_previewDetached) return;
 
-#ifdef OBSBOT_DEBUG_GEOMETRY
-    qDebug() << "ATTACH: main window before" << size() << "pos" << pos()
-             << "popout" << m_previewWindow->size() << "pos" << m_previewWindow->pos();
-#endif
-
-    CameraPreviewWidget *widget = m_previewWindow->takePreviewWidget();
-    if (!widget) {
-        widget = m_previewWidget;
-    }
-
-    if (m_previewStack->indexOf(widget) == -1) {
-        m_previewStack->insertWidget(0, widget);
-    }
-    widget->setParent(m_previewStack);
-    widget->show();
-    widget->setControlsVisible(true);
-    m_previewWidget = widget;
-
-    m_previewCard->setMinimumWidth(m_previewCardMinWidth);
-    m_previewCard->setMaximumWidth(m_previewCardMaxWidth);
-    m_previewCard->show();
-
-    if (m_previewToggleButton->isChecked()) {
-        m_previewStack->setCurrentWidget(widget);
-    } else {
-        m_previewStack->setCurrentWidget(m_previewPlaceholder);
-    }
-
-    if (m_widthLocked) {
-        setMinimumWidth(m_dockedMinWidth);
-        setMaximumWidth(QWIDGETSIZE_MAX);
-    }
-    m_widthLocked = false;
+    m_previewWindow->hide();
+    m_previewWindow->takePreviewWidget();
+    m_previewLayout->addWidget(m_previewWidget, 1);
+    m_previewWidget->setControlsVisible(true);
+    m_previewWidget->show();
     m_previewDetached = false;
-
-#ifdef OBSBOT_DEBUG_GEOMETRY
-    qDebug() << "ATTACH: main window after layout" << size()
-             << "will restore to" << m_preDetachSize << "splitter" << m_preDetachSplitter;
-#endif
-
-    QSize targetSize = m_preDetachSize;
-    QList<int> targetSplitter = m_preDetachSplitter;
-    QTimer::singleShot(50, this, [this, targetSize, targetSplitter]() {
-        if (targetSize.isValid()) {
-            resize(targetSize);
-        }
-        if (!targetSplitter.isEmpty()) {
-            m_splitter->setSizes(targetSplitter);
-        }
-#ifdef OBSBOT_DEBUG_GEOMETRY
-        qDebug() << "ATTACH: restored to" << size() << "splitter" << m_splitter->sizes();
-#endif
-    });
+    setPreviewPanelVisible(m_previewToggleButton->isChecked());
 }
 
 void MainWindow::updatePreviewControls()
@@ -983,24 +897,10 @@ void MainWindow::onTogglePreview(bool enabled)
                 m_controller->setWhiteBalanceManual(state.whiteBalanceKelvin);
             });
         }
-
-        if (!m_previewDetached) {
-            if (m_previewStack->indexOf(m_previewWidget) == -1) {
-                m_previewStack->insertWidget(0, m_previewWidget);
-            }
-            m_previewStack->setCurrentWidget(m_previewWidget);
-        } else {
-            m_previewWindow->setPreviewWidget(m_previewWidget);
-            m_previewWindow->show();
-            m_previewWindow->raise();
-            m_previewWindow->activateWindow();
-        }
-
     } else {
-        attachPreviewToPanel();
         m_previewWidget->enablePreview(false);
-        m_previewWindow->hide();
-        m_previewStack->setCurrentWidget(m_previewPlaceholder);
+        attachPreviewToPanel();
+        setPreviewPanelVisible(false);
     }
 
     updateVirtualCameraStreamerState();
@@ -1027,13 +927,7 @@ void MainWindow::onDetachPreviewToggled(bool checked)
 
 void MainWindow::onPreviewWindowClosed()
 {
-    if (m_previewDetached) {
-        attachPreviewToPanel();
-        if (m_previewToggleButton->isChecked()) {
-            m_previewStack->setCurrentWidget(m_previewWidget);
-        }
-    }
-
+    attachPreviewToPanel();
     updatePreviewControls();
 }
 
@@ -1083,16 +977,6 @@ void MainWindow::onCameraConnected(const CameraController::CameraInfo &info)
     });
 
     updateStatus();
-
-    if (m_previewToggleButton->isChecked()) {
-        if (m_previewDetached) {
-            m_previewWindow->show();
-            m_previewWindow->raise();
-            m_previewWindow->activateWindow();
-        } else {
-            m_previewStack->setCurrentWidget(m_previewWidget);
-        }
-    }
 }
 
 void MainWindow::onCameraDisconnected()
@@ -1103,10 +987,6 @@ void MainWindow::onCameraDisconnected()
     m_statusLabel->setText("Status: Not connected");
     m_cameraWarningLabel->setVisible(false);
     m_cameraWarningLabel->setText("");
-
-    attachPreviewToPanel();
-    m_previewWindow->hide();
-    m_previewStack->setCurrentWidget(m_previewPlaceholder);
 
     if (m_previewToggleButton->isChecked()) {
         m_previewToggleButton->setChecked(false);
@@ -1477,7 +1357,7 @@ void MainWindow::resizeEvent(QResizeEvent *event)
         connect(debounce, &QTimer::timeout, this, [this]() {
             qDebug() << "RESIZE settled: main window" << size() << "pos" << pos()
                      << "splitter" << m_splitter->sizes()
-                     << "detached:" << m_previewDetached << "locked:" << m_widthLocked;
+                     << "detached:" << m_previewDetached;
         });
     }
     debounce->start();
@@ -1489,16 +1369,8 @@ void MainWindow::onPreviewStarted()
     m_cameraWarningLabel->setVisible(false);
     m_cameraWarningLabel->setText("");
 
-    if (m_previewDetached) {
-        m_previewWindow->show();
-        m_previewWindow->raise();
-        m_previewWindow->activateWindow();
-    } else {
-        if (m_previewStack->indexOf(m_previewWidget) == -1) {
-            m_previewStack->insertWidget(0, m_previewWidget);
-        }
-        m_previewStack->setCurrentWidget(m_previewWidget);
-    }
+    if (m_previewToggleButton->isChecked() && !m_previewDetached)
+        setPreviewPanelVisible(true);
 
     updatePreviewControls();
 }
@@ -1524,10 +1396,6 @@ void MainWindow::onPreviewFailed(const QString &error)
 
     m_cameraWarningLabel->setText(warningText);
     m_cameraWarningLabel->setVisible(true);
-
-    attachPreviewToPanel();
-    m_previewWindow->hide();
-    m_previewStack->setCurrentWidget(m_previewPlaceholder);
 
     if (m_previewToggleButton->isChecked()) {
         m_previewToggleButton->setChecked(false);

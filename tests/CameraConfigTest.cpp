@@ -24,6 +24,7 @@ int main(int argc, char **argv)
     settings.presets[0] = {true, "Face", 0, 0, 1.15};
     settings.presets[1] = {true, "Desk", 0, 0, 1.00};
     settings.presets[2] = {true, "Closeup", 0, 0, 1.25};
+    settings.portraitPresets[0] = {true, "Vertical #1", 0.3, -0.5, 1.08};
     settings.imagePresets[1] = {true, "Desk #2", true, 2, false, true, 42, 51, 67, 255, 4300};
     initial.setSettings(settings);
     if (!initial.save()) return 1;
@@ -48,6 +49,10 @@ int main(int argc, char **argv)
         std::cerr << "Saving the preview format changed the camera settings\n";
         return 1;
     }
+    const auto &portrait = saved.portraitPresets[0];
+    if (!portrait.defined || portrait.name != "Vertical #1" || portrait.pan != 0.3 ||
+        portrait.tilt != -0.5 || portrait.zoom != 1.08 || saved.portraitPresets[1].defined ||
+        saved.presets[0].name != "Face") return 1;
     const auto &image = saved.imagePresets[1];
     if (saved.imagePresets[0].defined || !image.defined || image.name != "Desk #2" ||
         !image.hdrEnabled || image.fovMode != 2 || image.faceAE || !image.faceFocus ||

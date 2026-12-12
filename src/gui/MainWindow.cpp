@@ -1117,6 +1117,8 @@ void MainWindow::onCameraDisconnected()
 
 void MainWindow::onStateChanged(const CameraController::CameraState &state)
 {
+    const bool portrait = m_controller->hasTiny4kCapabilities() && state.portrait;
+    if (portrait != m_portraitPresets) loadPositionPresets(portrait);
     // Update all widgets with new state
     m_trackingWidget->updateFromState(state);
     m_settingsWidget->updateFromState(state);
@@ -1290,18 +1292,7 @@ void MainWindow::loadConfiguration()
     m_settingsWidget->setWhiteBalance(settings.whiteBalance);
     m_previewWidget->setPreferredFormatId(QString::fromStdString(settings.previewFormat));
 
-    std::array<PTZControlWidget::PresetState, 3> presetStates{};
-    for (int i = 0; i < 3; ++i) {
-        const auto &preset = settings.presets[static_cast<size_t>(i)];
-        presetStates[static_cast<size_t>(i)] = {
-            preset.defined,
-            QString::fromStdString(preset.name),
-            preset.pan,
-            preset.tilt,
-            preset.zoom
-        };
-    }
-    m_ptzWidget->applyPresetStates(presetStates);
+    loadPositionPresets(m_portraitPresets);
     m_ptzWidget->applyImagePresetStates(settings.imagePresets);
 
     // Application settings - block signals to prevent saving during initialization
@@ -1553,6 +1544,26 @@ void MainWindow::onPreviewFormatChanged(const QString &formatId)
     updateVirtualCameraStreamerState();
 }
 
+void MainWindow::loadPositionPresets(bool portrait)
+{
+    m_portraitPresets = portrait;
+    const auto settings = m_controller->getConfig().getSettings();
+    const auto &bank = portrait ? settings.portraitPresets : settings.presets;
+    m_ptzWidget->positionPresetsGroup()->setTitle(portrait ? tr("Portrait Presets") : tr("Presets"));
+    std::array<PTZControlWidget::PresetState, 3> presetStates{};
+    for (int i = 0; i < 3; ++i) {
+        const auto &preset = bank[static_cast<size_t>(i)];
+        presetStates[static_cast<size_t>(i)] = {
+            preset.defined,
+            QString::fromStdString(preset.name),
+            preset.pan,
+            preset.tilt,
+            preset.zoom
+        };
+    }
+    m_ptzWidget->applyPresetStates(presetStates);
+}
+
 void MainWindow::onPresetUpdated(int index, double pan, double tilt, double zoom,
                                  bool defined, const QString &name)
 {
@@ -1561,7 +1572,8 @@ void MainWindow::onPresetUpdated(int index, double pan, double tilt, double zoom
         return;
     }
 
-    auto &preset = settings.presets[static_cast<size_t>(index)];
+    auto &bank = m_portraitPresets ? settings.portraitPresets : settings.presets;
+    auto &preset = bank[static_cast<size_t>(index)];
     preset.defined = defined;
     preset.name = name.toStdString();
     preset.pan = pan;

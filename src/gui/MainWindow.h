@@ -96,6 +96,8 @@ private:
     struct DetectedCamera { QString label; QString devicePath; QString serial; };
     QList<DetectedCamera> m_detectedCameras;
     void populateCameraSelector();
+    bool m_portraitPresets = false;
+    void loadPositionPresets(bool portrait);
     bool m_isCameraSwitch {false};
 
     // UI

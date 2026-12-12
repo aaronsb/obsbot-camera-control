@@ -77,6 +77,7 @@ public:
         std::string previewFormat; // Encoded as "widthxheight@fps" or "auto"
 
         std::array<PresetSlot, 3> presets;
+        std::array<PresetSlot, 3> portraitPresets;
         struct ImagePreset {
             bool defined = false;
             std::string name;

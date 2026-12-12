@@ -116,6 +116,8 @@ void PTZControlWidget::applyPresetStates(const std::array<PresetState, 3> &prese
     for (int i = 0; i < 3; ++i) {
         auto &ui = m_presets[static_cast<size_t>(i)];
         const auto &preset = presets[static_cast<size_t>(i)];
+        const QSignalBlocker blocker(ui.renameEditor);
+        ui.stack->setCurrentWidget(ui.recallButton);
         ui.defined = preset.defined;
         ui.name = preset.name.trimmed().isEmpty()
             ? QString::number(i + 1) : preset.name;

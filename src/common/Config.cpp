@@ -66,6 +66,8 @@ void Config::setDefaults()
         preset.zoom = 1.0;
     }
 
+    m_settings.portraitPresets = m_settings.presets;
+
     // Application settings
     m_settings.globalShortcuts = false;
     m_settings.startMinimized = false;
@@ -215,7 +217,8 @@ bool Config::load(std::vector<ValidationError> &errors)
         "invert_gimbal_y"
     };
 
-    auto isPresetKey = [](const std::string &key) -> bool {
+    auto isPresetKey = [](std::string key) -> bool {
+        if (key.rfind("portrait_", 0) == 0) key.erase(0, 9);
         if (key.rfind("preset", 0) != 0 || key.size() < 10) {
             return false;
         }
@@ -306,9 +309,11 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
             m_settings.imagePresets[i] = p;
             return true;
         }
-        std::string base = "preset" + std::to_string(i + 1) + "_";
+        const bool portrait = key.rfind("portrait_preset", 0) == 0;
+        const std::string base = (portrait ? "portrait_preset" : "preset")
+            + std::to_string(i + 1) + "_";
         if (key.rfind(base, 0) == 0) {
-            auto &preset = m_settings.presets[static_cast<size_t>(i)];
+            auto &preset = portrait ? m_settings.portraitPresets[i] : m_settings.presets[i];
             std::string suffix = key.substr(base.size());
 
             if (suffix == "defined") {
@@ -745,19 +750,23 @@ bool Config::validateSettings(std::vector<ValidationError> &errors)
         }
     }
 
-    for (size_t i = 0; i < m_settings.presets.size(); ++i) {
-        const auto &preset = m_settings.presets[i];
-        if (!preset.defined) {
-            continue;
-        }
-        if (preset.pan < -1.0 || preset.pan > 1.0) {
-            addError("preset" + std::to_string(i + 1) + "_pan out of range (must be -1.0 to 1.0)");
-        }
-        if (preset.tilt < -1.0 || preset.tilt > 1.0) {
-            addError("preset" + std::to_string(i + 1) + "_tilt out of range (must be -1.0 to 1.0)");
-        }
-        if (preset.zoom < 1.0 || preset.zoom > 2.0) {
-            addError("preset" + std::to_string(i + 1) + "_zoom out of range (must be 1.0 to 2.0)");
+    for (bool portrait : {false, true}) {
+        const auto &bank = portrait ? m_settings.portraitPresets : m_settings.presets;
+        const std::string prefix = portrait ? "portrait_preset" : "preset";
+        for (size_t i = 0; i < bank.size(); ++i) {
+            const auto &preset = bank[i];
+            if (!preset.defined) {
+                continue;
+            }
+            if (preset.pan < -1.0 || preset.pan > 1.0) {
+                addError(prefix + std::to_string(i + 1) + "_pan out of range (must be -1.0 to 1.0)");
+            }
+            if (preset.tilt < -1.0 || preset.tilt > 1.0) {
+                addError(prefix + std::to_string(i + 1) + "_tilt out of range (must be -1.0 to 1.0)");
+            }
+            if (preset.zoom < 1.0 || preset.zoom > 2.0) {
+                addError(prefix + std::to_string(i + 1) + "_zoom out of range (must be 1.0 to 2.0)");
+            }
         }
     }
 
@@ -909,14 +918,18 @@ bool Config::save()
     file << "# Manual focus position (0-100, -1 = auto)\n";
     file << "focus=" << m_settings.focus << "\n\n";
 
-    for (size_t i = 0; i < m_settings.presets.size(); ++i) {
-        const auto &preset = m_settings.presets[i];
-        file << "# PTZ Preset " << (i + 1) << "\n";
-        file << "preset" << (i + 1) << "_defined=" << (preset.defined ? "enabled" : "disabled") << "\n";
-        file << "preset" << (i + 1) << "_name=" << preset.name << "\n";
-        file << "preset" << (i + 1) << "_pan=" << preset.pan << "\n";
-        file << "preset" << (i + 1) << "_tilt=" << preset.tilt << "\n";
-        file << "preset" << (i + 1) << "_zoom=" << preset.zoom << "\n\n";
+    for (bool portrait : {false, true}) {
+        const auto &bank = portrait ? m_settings.portraitPresets : m_settings.presets;
+        const std::string prefix = portrait ? "portrait_preset" : "preset";
+        for (size_t i = 0; i < bank.size(); ++i) {
+            const auto &preset = bank[i];
+            file << (portrait ? "# Portrait preset " : "# PTZ preset ") << (i + 1) << "\n";
+            file << prefix << (i + 1) << "_defined=" << (preset.defined ? "enabled" : "disabled") << "\n";
+            file << prefix << (i + 1) << "_name=" << preset.name << "\n";
+            file << prefix << (i + 1) << "_pan=" << preset.pan << "\n";
+            file << prefix << (i + 1) << "_tilt=" << preset.tilt << "\n";
+            file << prefix << (i + 1) << "_zoom=" << preset.zoom << "\n\n";
+        }
     }
 
     file << "# Image presets: HDR FOV face-AE face-focus brightness contrast saturation WB Kelvin name\n";

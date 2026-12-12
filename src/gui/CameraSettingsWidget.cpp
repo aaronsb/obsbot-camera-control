@@ -106,14 +106,14 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
     deviceLayout->setContentsMargins(0, 0, 0, 0);
     deviceLayout->setSpacing(14);
 
-    auto addUvcSlider = [this, groupLayout, alignedLabel](const QString &label,
+    auto addUvcSlider = [this, groupLayout](QLabel *caption,
                                              QWidget *&rowWidget,
                                              QSlider *&slider,
                                              auto setter) {
         rowWidget = new QWidget(this);
         QHBoxLayout *row = new QHBoxLayout(rowWidget);
         row->setContentsMargins(0, 0, 0, 0);
-        row->addWidget(alignedLabel(label));
+        row->addWidget(caption);
         slider = new QSlider(Qt::Horizontal, this);
         row->addWidget(slider, 1);
         QPushButton *reset = new QPushButton("Reset", this);
@@ -126,14 +126,17 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
         return reset;
     };
     QPushButton *gainReset = addUvcSlider(
-        "Gain:", m_gainRow, m_gainSlider, &CameraController::setTiny4kGain);
+        alignedLabel("Gain:"), m_gainRow, m_gainSlider, &CameraController::setTiny4kGain);
     connect(gainReset, &QPushButton::clicked, this, [this]() {
         auto range = m_controller->getGainRange();
         if (range.valid) m_gainSlider->setValue(range.defaultValue);
     });
+    m_compensationLabel = alignedLabel(tr("Backlight:"));
     QPushButton *backlightReset = addUvcSlider(
-        "Backlight:", m_backlightRow, m_backlightSlider,
+        m_compensationLabel, m_backlightRow, m_backlightSlider,
         &CameraController::setTiny4kBacklightCompensation);
+    connect(m_backlightSlider, &QSlider::valueChanged,
+            this, &CameraSettingsWidget::updateCompensationLabel);
     connect(backlightReset, &QPushButton::clicked, this, [this]() {
         auto range = m_controller->getBacklightCompensationRange();
         if (range.valid) m_backlightSlider->setValue(range.defaultValue);
@@ -620,7 +623,7 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
         }
     }
     m_gainRow->setVisible(tiny4k);
-    m_backlightRow->setVisible(tiny4k);
+    m_backlightRow->setVisible(tiny4k && m_controller->getBacklightCompensationRange().valid);
     m_exposureAutoCheckBox->setVisible(!tiny4k);
     m_exposureLabel->setVisible(!tiny4k);
     m_exposureComboBox->setVisible(!tiny4k);
@@ -679,6 +682,8 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
         // The checkboxes are only updated via user interaction or config load
     }
 
+    if (tiny4k) updateCompensationLabel();
+
     // Always update slider values when in auto mode (to show polled values)
     // When not in auto mode, only update if not user-initiated
     if (!m_userInitiated && !commandInFlight && !isSettling) {
@@ -736,6 +741,25 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
     if (!commandInFlight && m_userInitiated) {
         m_userInitiated = false;
     }
+}
+
+void CameraSettingsWidget::updateCompensationLabel()
+{
+    const auto range = m_controller->getBacklightCompensationRange();
+    // Original Tiny 4K exposes the SDK's third-stop EV scale through
+    // UVC backlight compensation. Leave other ranges in driver units.
+    if (range.valid && range.min == Device::DevAEEvBias_NEG_3_0
+            && range.max == Device::DevAEEvBias_3_0 && range.step == 1
+            && range.defaultValue == Device::DevAEEvBias_0) {
+        const double ev = (m_backlightSlider->value() - Device::DevAEEvBias_0) / 3.0;
+        const QString value = (ev > 0 ? QStringLiteral("+") : QString())
+            + locale().toString(ev, 'f', 1);
+        m_compensationLabel->setText(tr("EV %1").arg(value));
+        m_backlightSlider->setToolTip(tr("Exposure compensation (−3 to +3 EV)"));
+    } else {
+        m_compensationLabel->setText(tr("Backlight:"));
+    }
+    m_backlightSlider->setAccessibleName(m_compensationLabel->text());
 }
 
 void CameraSettingsWidget::applyControlRanges()

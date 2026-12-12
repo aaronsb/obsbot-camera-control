@@ -975,7 +975,7 @@ bool CameraController::setTiny4kGain(int value)
 
 bool CameraController::setTiny4kBacklightCompensation(int value)
 {
-    if (!m_connected || !isTiny4k()) return false;
+    if (!m_connected || m_v4l2Only || !isTiny4k() || !m_backlightRange.valid) return false;
     V4l2Backend backend;
     if (!backend.open(m_device->videoDevPath())) return false;
     int clamped = clampToRange(value, m_backlightRange, 0, 18);
@@ -1560,6 +1560,7 @@ void CameraController::refreshControlRanges()
     fetchRange(&Device::cameraGetRangeAntiFlickR, m_antiFlickerRange);
     fetchRange(&Device::cameraGetRangeWhiteBalanceR, m_whiteBalanceKelvinRange);
 
+    m_backlightRange = {};
     if (isTiny4k()) {
         V4l2Backend backend;
         if (backend.open(m_device->videoDevPath())) {

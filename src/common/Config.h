@@ -96,6 +96,7 @@ public:
         // Application settings
         bool globalShortcuts = false;
         bool startMinimized;  // Start application minimized to tray
+        int gimbalSpeed = 90;  // Reference speed for manual moves and position presets
         bool invertGimbalX;
         bool invertGimbalY;
         bool virtualCameraEnabled;

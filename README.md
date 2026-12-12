@@ -167,6 +167,7 @@ The build script automatically:
 - The desktop app keeps these switches hidden so other models don’t surface unusable options. Advanced users can experiment via the CLI/SDK if needed.
 
 ### Tiny 4K controls
+- **Settings → Gimbal Control → Movement speed** sets the reference speed for manual pan and tilt and preset recalls. The default is 90°/s. AI tracking uses its own settings.
 - **Console → Reset Gimbal** centers the camera. Turn off AI tracking first.
 - **Console → Set Initial Position** saves the current camera angle and zoom for startup after confirmation.
 - **More → Gestures** lets you set the gesture zoom factor from 1× to 4× when the SDK supports it. The gesture setting is independent of the current zoom.

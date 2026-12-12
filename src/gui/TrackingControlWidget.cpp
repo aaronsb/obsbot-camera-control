@@ -217,6 +217,25 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     m_invertYCheckBox = new QCheckBox(tr("Invert Y"), m_gimbalControlGroup);
     gimbalSettingsLayout->addWidget(m_invertXCheckBox);
     gimbalSettingsLayout->addWidget(m_invertYCheckBox);
+    m_speedRow = new QWidget(m_gimbalControlGroup);
+    auto *speedRow = new QHBoxLayout(m_speedRow);
+    speedRow->setContentsMargins(0, 0, 0, 0);
+    auto *movementLabel = new QLabel(tr("Movement speed"), m_speedRow);
+    m_movementSpeed = new QSpinBox(m_speedRow);
+    m_movementSpeed->setRange(1, 90);
+    m_movementSpeed->setSuffix(tr("°/s"));
+    m_movementSpeed->setKeyboardTracking(false);
+    m_movementSpeed->setToolTip(tr("Pan and tilt speed for manual moves and position presets"));
+    movementLabel->setBuddy(m_movementSpeed);
+    speedRow->addWidget(movementLabel);
+    speedRow->addWidget(m_movementSpeed, 1);
+    gimbalSettingsLayout->addWidget(m_speedRow);
+    connect(m_movementSpeed, &QSpinBox::valueChanged, this, [this](int value) {
+        auto settings = m_controller->getConfig().getSettings();
+        settings.gimbalSpeed = value;
+        m_controller->getConfig().setSettings(settings);
+        m_controller->saveConfig();
+    });
     auto emitInversion = [this]() {
         emit invertControlsChanged(
             m_invertXCheckBox->isChecked(),
@@ -633,6 +652,7 @@ void TrackingControlWidget::updatePTZControlsState()
     // Manual pan/tilt fights the tracker, so the pad is off while tracking.
     const bool originalTiny = m_controller->hasOriginalTinyCapabilities()
         && !m_controller->isV4l2Only();
+    m_speedRow->setVisible(originalTiny);
     m_resetGimbal->setVisible(originalTiny);
     m_saveBootPosition->setVisible(originalTiny);
     m_resetGimbal->setEnabled(!tracking);

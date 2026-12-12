@@ -521,9 +521,10 @@ bool CameraController::setPanTilt(double pan, double tilt)
             // The original Tiny SDK uses gimbal angles in degrees. The
             // cameraSetPanTiltAbsolute API is documented for Meet cameras.
             success = executeCommand("Set Pan/Tilt", [this, pan, tilt]() {
+                const float speed = m_config.getSettings().gimbalSpeed;
                 return m_device->gimbalSetSpeedPositionR(
                     0.0f, static_cast<float>(tilt * 90.0),
-                    static_cast<float>(pan * 120.0), 0.0f, 90.0f, 90.0f);
+                    static_cast<float>(pan * 120.0), 0.0f, speed, speed);
             });
         } else {
             success = executeCommand("Set Pan/Tilt", [this, pan, tilt]() {

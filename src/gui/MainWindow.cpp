@@ -1272,6 +1272,7 @@ void MainWindow::loadConfiguration()
     m_trackingWidget->setTrackSpeed(settings.trackSpeed);
     m_trackingWidget->setTrackingStyle(settings.trackingStyle);
     m_trackingWidget->setAudioAutoGain(settings.audioAutoGain);
+    m_trackingWidget->setMovementSpeed(settings.gimbalSpeed);
     m_trackingWidget->setInvertControls(
         settings.invertGimbalX, settings.invertGimbalY);
     m_settingsWidget->setHDREnabled(settings.hdr);

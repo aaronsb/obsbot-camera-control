@@ -71,6 +71,7 @@ void Config::setDefaults()
     // Application settings
     m_settings.globalShortcuts = false;
     m_settings.startMinimized = false;
+    m_settings.gimbalSpeed = 90;
     m_settings.invertGimbalX = false;
     m_settings.invertGimbalY = false;
     m_settings.virtualCameraEnabled = false;
@@ -213,6 +214,7 @@ bool Config::load(std::vector<ValidationError> &errors)
         "white_balance_kelvin",
         "focus",
         "snapshot_directory",
+        "gimbal_speed",
         "invert_gimbal_x",
         "invert_gimbal_y"
     };
@@ -640,6 +642,14 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
             addError(InvalidValue, "start_minimized must be true/false or enabled/disabled");
             return false;
         }
+    } else if (key == "gimbal_speed") {
+        std::istringstream input(value);
+        int speed;
+        if (!(input >> speed) || !(input >> std::ws).eof() || speed < 1 || speed > 90) {
+            addError(InvalidValue, "gimbal_speed must be an integer from 1 to 90");
+            return false;
+        }
+        m_settings.gimbalSpeed = speed;
     } else if (key == "invert_gimbal_x") {
         if (!parseBool(value, m_settings.invertGimbalX)) {
             addError(InvalidValue, "invert_gimbal_x must be true/false or enabled/disabled");
@@ -952,6 +962,7 @@ bool Config::save()
     file << "# Start application minimized to system tray\n";
     file << "start_minimized=" << (m_settings.startMinimized ? "enabled" : "disabled") << "\n";
     file << "global_shortcuts=" << (m_settings.globalShortcuts ? "enabled" : "disabled") << "\n";
+    file << "gimbal_speed=" << m_settings.gimbalSpeed << "\n";
     file << "invert_gimbal_x=" << (m_settings.invertGimbalX ? "enabled" : "disabled") << "\n";
     file << "invert_gimbal_y=" << (m_settings.invertGimbalY ? "enabled" : "disabled") << "\n";
 

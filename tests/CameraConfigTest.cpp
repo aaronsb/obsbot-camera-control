@@ -14,6 +14,8 @@ int main(int argc, char **argv)
     Config initial;
     auto settings = initial.getSettings();
     if (settings.globalShortcuts) return 1;
+    if (settings.gimbalSpeed != 90) return 1;
+    settings.gimbalSpeed = 35;
     settings.globalShortcuts = true;
     settings.trackingStyle = Device::AiVTrackHeadroom;
     settings.faceTracking = true;
@@ -42,6 +44,7 @@ int main(int argc, char **argv)
     Config reloaded;
     if (!reloaded.load(errors)) return 1;
     const auto saved = reloaded.getSettings();
+    if (saved.gimbalSpeed != 35) return 1;
     if (saved.trackingStyle != Device::AiVTrackHeadroom) return 1;
     if (!saved.globalShortcuts || saved.previewFormat != updated.previewFormat || !saved.faceTracking ||
         saved.focus != -1 || saved.brightness != 42 || saved.contrast != 53 ||

@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QSlider>
+#include <QSpinBox>
 #include <QLabel>
 #include <QPushButton>
 #include <QHBoxLayout>
@@ -54,6 +55,10 @@ public:
     bool isAudioAutoGainEnabled() const { return m_audioGainCheckBox->isChecked(); }
     bool isFaceFocusEnabled() const { return m_faceFocusCheckBox->isChecked(); }
     void setFaceFocusEnabled(bool enabled);
+    void setMovementSpeed(int speed) {
+        const QSignalBlocker blocker(m_movementSpeed);
+        m_movementSpeed->setValue(speed);
+    }
     void setInvertControls(bool invertX, bool invertY);
     bool isInvertX() const { return m_invertXCheckBox->isChecked(); }
     bool isInvertY() const { return m_invertYCheckBox->isChecked(); }
@@ -132,6 +137,8 @@ private:
     QGroupBox *m_trackingGroupBox;
     QGroupBox *m_focusGroupBox;
     QGroupBox *m_gimbalControlGroup;
+    QWidget *m_speedRow;
+    QSpinBox *m_movementSpeed;
 };
 
 #endif // TRACKINGCONTROLWIDGET_H

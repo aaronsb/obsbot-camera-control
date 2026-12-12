@@ -223,12 +223,19 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
     screenModeLayout->addWidget(m_screenMode, 1);
     deviceLayout->addLayout(screenModeLayout);
 
+    auto *microphone = new QGroupBox(tr("Microphone"), m_tiny4kDeviceGroup);
+    auto *microphoneLayout = new QVBoxLayout(microphone);
+    m_noiseReduction = new QCheckBox(tr("Noise reduction"), microphone);
+    connect(m_noiseReduction, &QCheckBox::clicked,
+            m_controller, &CameraController::setNoiseReduction);
+    microphoneLayout->addWidget(m_noiseReduction);
     m_sleepMicrophone =
-        new QCheckBox("Microphone available during sleep", sleepGroup);
+        new QCheckBox(tr("Available during sleep"), microphone);
     connect(m_sleepMicrophone, &QCheckBox::clicked, this, [this](bool enabled) {
         m_controller->setMicrophoneDuringSleep(enabled);
     });
-    sleepLayout->addWidget(m_sleepMicrophone);
+    microphoneLayout->addWidget(m_sleepMicrophone);
+    deviceLayout->addWidget(microphone);
 
     QPushButton *factoryReset =
         new QPushButton("Factory Reset…", m_tiny4kDeviceGroup);
@@ -605,6 +612,8 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
             const QSignalBlocker blocker(m_sleepTimeout);
             m_sleepTimeout->setValue(state.sleepSeconds);
         }
+        m_noiseReduction->setEnabled(m_controller->canSetNoiseReduction());
+        m_noiseReduction->setChecked(state.noiseReduction);
         m_sleepMicrophone->setChecked(state.sleepMicrophone);
         m_portrait = state.portrait;
         m_screenMode->setCurrentIndex(m_portrait ? 1 : 0);

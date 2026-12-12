@@ -845,6 +845,25 @@ bool CameraController::setHardwareMirror(bool enabled)
     });
 }
 
+// As with gesture zoom, the bundled Linux SDK exports this Tiny 4K
+// operation without declaring it in the public header.
+extern int32_t setDeviceNoiseReduction(Device *, bool, int)
+    asm("_ZN6Device26cameraSetAudioNoiseReduceREbi") __attribute__((weak));
+
+bool CameraController::canSetNoiseReduction() const
+{
+    return isTiny4k() && !m_v4l2Only && setDeviceNoiseReduction;
+}
+
+bool CameraController::setNoiseReduction(bool enabled)
+{
+    if (!m_connected || !canSetNoiseReduction()) return false;
+    return executeCommand("Set microphone noise reduction", [this, enabled]() {
+        // Tiny 4K firmware uses the level field as the on/off switch.
+        return setDeviceNoiseReduction(m_device.get(), enabled, enabled ? 1 : 0);
+    });
+}
+
 bool CameraController::setMicrophoneDuringSleep(bool enabled)
 {
     if (!m_connected || m_v4l2Only || !isTiny4k()) return false;
@@ -1321,6 +1340,7 @@ void CameraController::updateState(bool includeImageControls)
     if (isTiny4k()) {
         m_currentState.sleepSeconds = std::max<int>(0, status.tiny.auto_sleep_time);
         m_currentState.sleepMicrophone = status.tiny.sleep_micro != 0;
+        m_currentState.noiseReduction = status.tiny.noise_cancellation != 0;
         m_currentState.portrait = status.tiny.vertical != 0;
         if (includeImageControls) {
             Device::AiStatus ai{};

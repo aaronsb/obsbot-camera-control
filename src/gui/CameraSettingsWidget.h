@@ -195,6 +195,7 @@ private:
     QWidget *m_tiny4kDeviceGroup;
     QSpinBox *m_sleepTimeout;
     QCheckBox *m_sleepMicrophone;
+    QCheckBox *m_noiseReduction;
     QCheckBox *m_gestureTracking;
     QCheckBox *m_gestureZoom;
     QDoubleSpinBox *m_gestureZoomFactor;

@@ -74,6 +74,7 @@ public:
         // Tiny 4K device settings
         int sleepSeconds = 0;
         bool sleepMicrophone = false;
+        bool noiseReduction = false;
         bool portrait = false;
         bool gesturesValid = false;
         bool gestureTracking = false;
@@ -146,6 +147,8 @@ public:
     bool canSetGestureZoomFactor() const;
     bool setGestureZoomFactor(double factor);
     bool setHardwareMirror(bool enabled);
+    bool canSetNoiseReduction() const;
+    bool setNoiseReduction(bool enabled);
     bool setMicrophoneDuringSleep(bool enabled);
     bool setSleepTimeout(int seconds);
     bool setDeviceAwake(bool awake);

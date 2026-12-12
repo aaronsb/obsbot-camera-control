@@ -22,6 +22,7 @@
 #include <QScrollArea>
 #include <QSplitter>
 #include <QScreen>
+#include <QSettings>
 #include <QTabWidget>
 #include <QSpacerItem>
 #include <QSizePolicy>
@@ -142,6 +143,12 @@ QString modprobeCommandForDevice(const QString &devicePath)
         .arg(videoNr);
 }
 
+QString windowSettingsPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+        + QStringLiteral("/obsbot-control/window.ini");
+}
+
 QSize normalSize(const QWidget *widget)
 {
     if (!widget->isMaximized() && !widget->isFullScreen()) return widget->size();
@@ -221,6 +228,13 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow()
 {
+    QSettings settings(windowSettingsPath(), QSettings::IniFormat);
+    const bool docked = !m_previewCard->isHidden();
+    settings.setValue("controlsSize", docked ? m_controlsSize : normalSize(this));
+    settings.setValue("dockedSize", docked ? normalSize(this) : m_dockedSize);
+    settings.setValue("previewWidth", docked ? m_previewCard->width() : m_previewWidth);
+    settings.setValue("popOutSize", normalSize(m_previewWindow));
+
     // Save config on exit
     m_controller->saveCameraSettings();
 }
@@ -634,7 +648,13 @@ void MainWindow::setupUI()
     const int controlsWidth = std::max(640, m_controlCard->minimumWidth());
     const QSize defaults(controlsWidth + margins.left() + margins.right(), std::max(sizeHint().height(), 900));
     const QSize available = screen()->availableGeometry().size();
-    resize(defaults.boundedTo(available));
+    QSettings settings(windowSettingsPath(), QSettings::IniFormat);
+    m_controlsSize = settings.value("controlsSize", defaults).toSize();
+    m_dockedSize = settings.value("dockedSize").toSize();
+    m_previewWidth = std::max(1, settings.value("previewWidth", m_previewWidth).toInt());
+    const QSize popOut = settings.value("popOutSize", m_previewWindow->size()).toSize();
+    m_previewWindow->resize(popOut.boundedTo(available));
+    resize(m_controlsSize.boundedTo(available));
 }
 
 void MainWindow::applyModernStyle()

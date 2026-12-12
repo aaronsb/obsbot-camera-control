@@ -145,7 +145,8 @@ The build script automatically:
 5. Settings auto-save to `~/.config/obsbot-control/settings.conf`
 
 ### Camera Preview
-- Click **"Show Camera Preview"** to enable live preview
+- The app opens with controls only. Click **Start Preview** to show the preview panel. **Stop Preview** returns the window to its controls-only size.
+- The app remembers the controls-only, docked and pop-out window sizes and the preview divider position in `~/.config/obsbot-control/window.ini`.
 - If another app is using the camera, you'll see a warning with the process name
 - Close the blocking application and try again
 - Preview automatically disabled when window is hidden/minimized

@@ -43,7 +43,7 @@ public:
         // PTZ
         double pan;
         double tilt;
-        double zoom;
+        double zoom = 1.0;
 
         // Image settings
         bool hdrEnabled;

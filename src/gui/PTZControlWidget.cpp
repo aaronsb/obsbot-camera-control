@@ -45,7 +45,7 @@ public:
         setCurrentWidget(m_button);
         m_defined = defined;
         m_name = name.trimmed().isEmpty() ? QString::number(m_index + 1) : name;
-        m_button->setText(defined ? m_name : tr("Save %1").arg(m_index + 1));
+        m_button->setText(defined ? m_name : tr("Empty %1").arg(m_index + 1));
         m_button->setToolTip(defined
             ? tr("Click to recall. Right-click to update, rename or clear.")
             : tr("Empty preset. Click to save."));

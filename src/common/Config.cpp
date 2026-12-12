@@ -820,7 +820,7 @@ bool Config::save()
     file << "#\n";
     file << "# Boolean values: true/false or enabled/disabled\n";
     file << "# FOV values: wide/medium/narrow or 0/1/2\n";
-    file << "# Numeric ranges: zoom (1.0-2.0), pan/tilt (-1.0 to 1.0)\n";
+    file << "# Numeric ranges: normalized SDK zoom (1.0-2.0), pan/tilt (-1.0 to 1.0)\n";
     file << "\n";
 
     file << "# Enable automatic face tracking\n";

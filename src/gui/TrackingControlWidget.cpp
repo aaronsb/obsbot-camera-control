@@ -137,7 +137,7 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     QHBoxLayout *zoomLayout = new QHBoxLayout();
     m_zoomSlider = new QSlider(Qt::Horizontal, this);
     m_zoomSlider->setMinimum(100);  // 1.00x
-    m_zoomSlider->setMaximum(200);  // 2.00x
+    m_zoomSlider->setMaximum(200);  // Normalized SDK steps
     m_zoomSlider->setValue(100);
     connect(m_zoomSlider, &QSlider::valueChanged,
             this, &TrackingControlWidget::onZoomChanged);
@@ -484,8 +484,8 @@ void TrackingControlWidget::updateFromState(const CameraController::CameraState 
             m_zoomSlider->blockSignals(true);
             m_zoomSlider->setValue(zoomSliderVal);
             m_zoomSlider->blockSignals(false);
-            m_zoomLabel->setText(QString("%1x").arg(state.zoom, 0, 'f', 2));
         }
+        m_zoomLabel->setText(QString("%1x").arg(m_controller->magnification(state.zoom), 0, 'f', 2));
     }
 
     if (!commandInFlight && !isSettling) {
@@ -700,7 +700,7 @@ void TrackingControlWidget::onZoomChanged(int value)
 {
     m_pendingZoom = value;
     m_dirtyZoom = true;
-    m_zoomLabel->setText(QString("%1x").arg(value / 100.0, 0, 'f', 2));
+    m_zoomLabel->setText(QString("%1x").arg(m_controller->magnification(value / 100.0), 0, 'f', 2));
     scheduleFlush();
 }
 

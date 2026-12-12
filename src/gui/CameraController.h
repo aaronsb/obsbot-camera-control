@@ -128,6 +128,9 @@ public:
     bool adjustPan(double delta);
     bool adjustTilt(double delta);
     bool setZoom(double zoom);
+    // Keep the SDK and config scale at 1–2. The Tiny 4K's 100 steps span 1–4×.
+    static double tiny4kMagnification(double zoom);
+    double magnification(double zoom) const;
     bool centerView();
 
     // Camera settings

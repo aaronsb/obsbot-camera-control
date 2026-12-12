@@ -553,6 +553,16 @@ bool CameraController::adjustTilt(double delta)
     return setPanTilt(m_currentState.pan, newTilt);
 }
 
+double CameraController::tiny4kMagnification(double zoom)
+{
+    return 1.0 + 3.0 * (zoom - 1.0);
+}
+
+double CameraController::magnification(double zoom) const
+{
+    return isTiny4k() && zoom >= 1.0 ? tiny4kMagnification(zoom) : zoom;
+}
+
 bool CameraController::setZoom(double zoom)
 {
     if (!m_connected) return false;
@@ -568,7 +578,12 @@ bool CameraController::setZoom(double zoom)
     } else {
         if (isOriginalTinyFamily()) {
             success = executeCommand("Set Zoom", [this, zoom]() {
-                return m_device->cameraSetZoomAbsoluteR(static_cast<float>(zoom));
+                // The SDK truncates (zoom - 1) * 100. Keep exact steps just
+                // above their boundary so e.g. 1.09f does not become step 8.
+                const int step = qRound((zoom - 1.0) * 100);
+                const float value = step == 0 || step == 100
+                    ? static_cast<float>(zoom) : 1.0f + (step + 0.001f) / 100.0f;
+                return m_device->cameraSetZoomAbsoluteR(value);
             });
         } else {
             uint32_t zoomRatio = static_cast<uint32_t>(zoom * 100);
@@ -891,7 +906,7 @@ bool CameraController::setCurrentViewAsBootPosition()
     preset.pitch = attitude[1];
     preset.yaw = attitude[2];
     // Use Console framing, as for named presets, including native FOVs.
-    preset.zoom = static_cast<float>(m_currentState.zoom);
+    preset.zoom = static_cast<float>(magnification(m_currentState.zoom));
     return executeCommand("Set boot position", [this, preset]() {
         return m_device->aiSetGimbalBootPosR(preset);
     });
@@ -922,7 +937,7 @@ bool CameraController::saveHardwarePreset(int id, CameraState &state)
     preset.yaw = attitude[2];
     // cameraGetZoomAbsoluteR can still report the last manual zoom after
     // a native FOV change. Use the same framing as the Console.
-    preset.zoom = static_cast<float>(state.zoom);
+    preset.zoom = static_cast<float>(magnification(state.zoom));
     QByteArray name = QString("Preset %1").arg(id + 1).toUtf8();
     preset.name_len = qMin(name.size(), 63);
     std::memcpy(preset.name, name.constData(), preset.name_len);

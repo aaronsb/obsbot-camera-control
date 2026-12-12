@@ -53,6 +53,10 @@ int main(int argc, char **argv)
         !image.hdrEnabled || image.fovMode != 2 || image.faceAE || !image.faceFocus ||
         image.brightness != 42 || image.contrast != 51 || image.saturation != 67 ||
         image.whiteBalance != 255 || image.whiteBalanceKelvin != 4300) return 1;
+    if (!qFuzzyCompare(CameraController::tiny4kMagnification(1.08), 1.24) ||
+        !qFuzzyCompare(CameraController::tiny4kMagnification(1.15), 1.45) ||
+        CameraController::tiny4kMagnification(1.25) != 1.75 ||
+        CameraController::tiny4kMagnification(2.0) != 4.0) return 1;
     // Tiny 4K native fields of view and custom zoom use different SDK commands.
     const auto &presets = saved.presets;
     if (CameraController::originalTinyFovForZoom(presets[0].zoom) != Device::FovType65 ||

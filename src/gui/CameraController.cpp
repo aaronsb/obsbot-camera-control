@@ -146,6 +146,8 @@ void CameraController::connectSdkDevice(const std::shared_ptr<Device> &dev)
     if (m_sdkGraceTimer) m_sdkGraceTimer->stop();
     m_sdkGraceElapsedMs = 0;
 
+    // A newly connected device has not reported its tracking style yet.
+    m_currentState.trackingStyle = m_config.getSettings().trackingStyle;
     m_currentState.gesturesValid = false;
     m_device = dev;
     m_v4l2Only = false;
@@ -741,6 +743,9 @@ bool CameraController::setTrackingStyle(int style)
     });
     if (success) {
         m_currentState.trackingStyle = style;
+        auto settings = m_config.getSettings();
+        settings.trackingStyle = style;
+        m_config.setSettings(settings);
         emit stateChanged(m_currentState);
     }
     return success;
@@ -1499,7 +1504,6 @@ bool CameraController::saveCameraSettings()
     settings.aiSubMode = m_currentState.aiSubMode;
     settings.autoZoom = m_currentState.autoZoomEnabled;
     settings.trackSpeed = m_currentState.trackSpeedMode;
-    settings.trackingStyle = m_currentState.trackingStyle;
     settings.audioAutoGain = m_currentState.audioAutoGainEnabled;
 
     // Image controls

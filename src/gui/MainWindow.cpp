@@ -1063,6 +1063,7 @@ void MainWindow::onCameraConnected(const CameraController::CameraInfo &info)
     // the UI value before the delayed reapply runs.
     CameraController::CameraState intendedState = getUIState();
     const auto savedSettings = m_controller->getConfig().getSettings();
+    intendedState.trackingStyle = savedSettings.trackingStyle;
     intendedState.zoom = savedSettings.zoom;
     intendedState.pan = savedSettings.pan;
     intendedState.tilt = savedSettings.tilt;

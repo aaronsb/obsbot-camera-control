@@ -15,6 +15,7 @@ int main(int argc, char **argv)
     auto settings = initial.getSettings();
     if (settings.globalShortcuts) return 1;
     settings.globalShortcuts = true;
+    settings.trackingStyle = Device::AiVTrackHeadroom;
     settings.faceTracking = true;
     settings.focus = -1;
     settings.brightness = 42;
@@ -31,6 +32,7 @@ int main(int argc, char **argv)
     CameraController controller;
     std::vector<Config::ValidationError> errors;
     if (!controller.loadConfig(errors)) return 1;
+    if (controller.setTrackingStyle(Device::AiVTrackStandard)) return 1;
     auto updated = controller.getConfig().getSettings();
     updated.previewFormat = "1920x1080@60";
     controller.getConfig().setSettings(updated);
@@ -39,6 +41,7 @@ int main(int argc, char **argv)
     Config reloaded;
     if (!reloaded.load(errors)) return 1;
     const auto saved = reloaded.getSettings();
+    if (saved.trackingStyle != Device::AiVTrackHeadroom) return 1;
     if (!saved.globalShortcuts || saved.previewFormat != updated.previewFormat || !saved.faceTracking ||
         saved.focus != -1 || saved.brightness != 42 || saved.contrast != 53 ||
         saved.saturation != 64) {

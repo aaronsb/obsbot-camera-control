@@ -602,8 +602,12 @@ void TrackingControlWidget::onTrackingStyleChanged(int style)
         return;
     }
     m_userInitiated = true;
-    setTrackingStyle(style);
-    m_controller->setTrackingStyle(style);
+    if (m_controller->setTrackingStyle(style)) {
+        setTrackingStyle(style);
+        m_controller->saveConfig();
+    } else {
+        setTrackingStyle(m_trackingStyle);
+    }
     m_commandTimer->start(1000);
 }
 

@@ -98,6 +98,20 @@ int V4l2Backend::getControl(uint32_t id)
     return result;
 }
 
+bool V4l2Backend::supportsAutoExposure() const
+{
+    // A menu can omit full auto even when its range and default include 0.
+    int fd = openDevice();
+    if (fd < 0)
+        return false;
+    v4l2_querymenu mode{};
+    mode.id = V4L2_CID_EXPOSURE_AUTO;
+    mode.index = V4L2_EXPOSURE_AUTO;
+    const bool supported = ioctl(fd, VIDIOC_QUERYMENU, &mode) == 0;
+    ::close(fd);
+    return supported;
+}
+
 bool V4l2Backend::setControl(uint32_t id, int value)
 {
     int fd = openDevice();

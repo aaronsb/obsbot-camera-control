@@ -167,7 +167,7 @@ The build script automatically:
 - The desktop app keeps these switches hidden so other models don’t surface unusable options. Advanced users can experiment via the CLI/SDK if needed.
 
 ### Tiny 4K controls
-- **Image → Exposure → Enable Auto Exposure** requests automatic exposure directly on the camera. **Auto Exposure On** means the SDK confirmed it. The app never switches this model to manual or shutter-priority mode. If the driver rejects full auto, unplug and reconnect the camera to restore its startup mode.
+- **Image → Exposure** offers **Enable Auto Exposure** only when the Linux driver lists full auto as a selectable mode. **Auto Exposure On** means the SDK reports it active. Some Tiny 4K devices list only manual and shutter priority. The app avoids switching to either mode and keeps **Face-based Auto Exposure** available separately.
 - **Settings → Gimbal Control → Movement speed** sets the reference speed for manual pan and tilt and preset recalls. The default is 90°/s. AI tracking uses its own settings.
 - **Console → Reset Gimbal** centers the camera. Turn off AI tracking first.
 - **Console → Set Initial Position** saves the current camera angle and zoom for startup after confirmation.

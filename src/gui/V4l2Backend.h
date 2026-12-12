@@ -30,6 +30,7 @@ public:
     int getControl(uint32_t id);
     bool setControl(uint32_t id, int value);
     ControlRange queryRange(uint32_t id);
+    bool supportsAutoExposure() const;
 
     bool setBrightness(int value);
     int getBrightness();

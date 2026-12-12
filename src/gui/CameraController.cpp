@@ -787,7 +787,7 @@ bool CameraController::setExposure(int shutterTime, bool automatic)
     if (isTiny4k()) {
         // Firmware 1.2.6.2 can get stuck after a manual or shutter-priority
         // write. Only request full auto, and verify it through the SDK.
-        if (!automatic) return false;
+        if (!automatic || !m_currentState.supportsAutoExposure) return false;
         const int result = m_device->cameraSetExposureAbsolute(Device::DevShutterTime_Auto, true);
         readExposure();
         emit stateChanged(m_currentState);
@@ -1672,6 +1672,7 @@ void CameraController::refreshControlRanges()
     fetchRange(&Device::cameraGetRangeWhiteBalanceR, m_whiteBalanceKelvinRange);
 
     m_backlightRange = {};
+    m_currentState.supportsAutoExposure = false;
     if (isTiny4k()) {
         V4l2Backend backend;
         if (backend.open(m_device->videoDevPath())) {
@@ -1679,6 +1680,7 @@ void CameraController::refreshControlRanges()
                 return ParamRange{range.min, range.max, range.step,
                                   range.defaultValue, range.valid};
             };
+            m_currentState.supportsAutoExposure = backend.supportsAutoExposure();
             m_gainRange = convert(backend.getGainRange());
             m_backlightRange = convert(backend.getBacklightCompensationRange());
         }

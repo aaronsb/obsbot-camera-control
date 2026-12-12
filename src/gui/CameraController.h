@@ -55,6 +55,7 @@ public:
         int trackingStyle;
         bool exposureAuto;
         bool exposureModeKnown = false;
+        bool supportsAutoExposure = false;
         int exposure;
         int antiFlicker;
         int gain;

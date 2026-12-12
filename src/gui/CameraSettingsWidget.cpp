@@ -668,14 +668,15 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
     m_backlightRow->setVisible(tiny4k && m_controller->getBacklightCompensationRange().valid);
     const bool nativeAuto = tiny4k && m_controller->isConnected() && !m_controller->isV4l2Only();
     const bool confirmed = state.exposureModeKnown && state.exposureAuto;
-    m_enableAutoExposure->setVisible(nativeAuto);
-    m_enableAutoExposure->setEnabled(nativeAuto && !confirmed);
+    const bool canEnable = nativeAuto && state.supportsAutoExposure;
+    m_enableAutoExposure->setVisible(canEnable || (nativeAuto && confirmed));
+    m_enableAutoExposure->setEnabled(canEnable && !confirmed);
     m_enableAutoExposure->setText(confirmed ? tr("Auto Exposure On") : tr("Enable Auto Exposure"));
-    if (!nativeAuto || confirmed)
+    if (!canEnable || confirmed)
         m_autoExposureRequested = false;
-    m_autoExposureNotice->setVisible(nativeAuto && (m_autoExposureRequested || !state.exposureModeKnown));
+    m_autoExposureNotice->setVisible(canEnable && (m_autoExposureRequested || !state.exposureModeKnown));
     m_autoExposureNotice->setText(m_autoExposureRequested
-        ? tr("The camera did not confirm auto exposure. Unplug and reconnect it to restore its startup mode.")
+        ? tr("The camera did not confirm auto exposure.")
         : tr("Exposure mode unavailable."));
     m_exposureAutoCheckBox->setVisible(!tiny4k);
     m_exposureLabel->setVisible(!tiny4k);

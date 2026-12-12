@@ -14,7 +14,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_SOURCE_DIR}/bin)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/bin)
 
 # Find Qt6
-find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia MultimediaWidgets OpenGLWidgets)
+find_package(Qt6 REQUIRED COMPONENTS DBus Widgets Multimedia MultimediaWidgets OpenGLWidgets)
 
 # SDK paths
 set(SDK_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/sdk/include)
@@ -23,6 +23,8 @@ set(SDK_LIB_DIR ${CMAKE_SOURCE_DIR}/sdk/lib)
 # GUI Application
 add_executable(obsbot-gui
     src/gui/main.cpp
+    src/gui/GlobalShortcuts.cpp
+    src/gui/GlobalShortcuts.h
     src/gui/MainWindow.cpp
     src/gui/MainWindow.h
     src/gui/CameraController.cpp
@@ -62,6 +64,7 @@ target_link_directories(obsbot-gui PRIVATE
 )
 
 target_link_libraries(obsbot-gui PRIVATE
+    Qt6::DBus
     Qt6::Widgets
     Qt6::Multimedia
     Qt6::MultimediaWidgets

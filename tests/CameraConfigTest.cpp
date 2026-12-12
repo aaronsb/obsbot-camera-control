@@ -13,6 +13,8 @@ int main(int argc, char **argv)
 
     Config initial;
     auto settings = initial.getSettings();
+    if (settings.globalShortcuts) return 1;
+    settings.globalShortcuts = true;
     settings.faceTracking = true;
     settings.focus = -1;
     settings.brightness = 42;
@@ -36,7 +38,7 @@ int main(int argc, char **argv)
     Config reloaded;
     if (!reloaded.load(errors)) return 1;
     const auto saved = reloaded.getSettings();
-    if (saved.previewFormat != updated.previewFormat || !saved.faceTracking ||
+    if (!saved.globalShortcuts || saved.previewFormat != updated.previewFormat || !saved.faceTracking ||
         saved.focus != -1 || saved.brightness != 42 || saved.contrast != 53 ||
         saved.saturation != 64) {
         std::cerr << "Saving the preview format changed the camera settings\n";

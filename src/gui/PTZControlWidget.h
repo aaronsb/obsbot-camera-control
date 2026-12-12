@@ -37,6 +37,7 @@ public:
         double tilt;
         double zoom;
     };
+    void recallPreset(int index);
     void applyPresetStates(const std::array<PresetState, 3> &presets);
     std::array<PresetState, 3> currentPresets() const;
 

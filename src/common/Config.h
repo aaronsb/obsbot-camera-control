@@ -79,6 +79,7 @@ public:
         std::array<PresetSlot, 3> presets;
 
         // Application settings
+        bool globalShortcuts = false;
         bool startMinimized;  // Start application minimized to tray
         bool invertGimbalX;
         bool invertGimbalY;

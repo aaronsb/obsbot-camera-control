@@ -151,7 +151,16 @@ void PTZControlWidget::onRecallPreset()
         return;
     }
 
-    m_controller->recallPositionPreset(index, preset.pan, preset.tilt, preset.zoom);
+    recallPreset(index);
+}
+
+void PTZControlWidget::recallPreset(int index)
+{
+    if (index < 0 || index >= static_cast<int>(m_presets.size())) return;
+    const auto &preset = m_presets[index];
+    // A global shortcut must never overwrite or create a preset.
+    if (preset.defined)
+        m_controller->recallPositionPreset(index, preset.pan, preset.tilt, preset.zoom);
 }
 
 void PTZControlWidget::storePreset(int index)

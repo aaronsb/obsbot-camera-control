@@ -172,6 +172,11 @@ The build script automatically:
 - **More → Gestures** lets you set the gesture zoom factor from 1× to 4× when the SDK supports it. The gesture setting is independent of the current zoom.
 - **Image → Exposure** shows EV compensation for cameras reporting the 19-step backlight range with a neutral value of 9. Reset returns to 0 EV.
 
+### Global shortcuts
+Enable **Settings → Global Shortcuts** to ask the desktop to assign shortcuts. The suggested bindings are **Ctrl+Alt+1**, **Ctrl+Alt+2**, and **Ctrl+Alt+3** for saved position presets and **Ctrl+Alt+G** for AI tracking. Empty slots are ignored.
+
+The Settings tab shows the bindings returned by the desktop. Shortcuts work while the app is running, including in the tray, and require the XDG GlobalShortcuts portal.
+
 ### System Tray
 - Click **X** button to minimize to tray (doesn't quit)
 - Click tray icon to show/hide window

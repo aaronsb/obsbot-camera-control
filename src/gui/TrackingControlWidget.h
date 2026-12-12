@@ -32,6 +32,7 @@ public:
     void setPositionPresetsWidget(QWidget *widget);
     QGroupBox *focusGroup() const { return m_focusGroupBox; }
     QGroupBox *gimbalControlGroup() const { return m_gimbalControlGroup; }
+    void toggleTracking() { m_trackingCheckBox->click(); }
     bool isTrackingEnabled() const { return m_trackingCheckBox->isChecked(); }
     void setTrackingEnabled(bool enabled) {
         m_trackingCheckBox->blockSignals(true);

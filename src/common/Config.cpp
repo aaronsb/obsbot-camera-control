@@ -65,6 +65,7 @@ void Config::setDefaults()
     }
 
     // Application settings
+    m_settings.globalShortcuts = false;
     m_settings.startMinimized = false;
     m_settings.invertGimbalX = false;
     m_settings.invertGimbalY = false;
@@ -186,6 +187,7 @@ bool Config::load(std::vector<ValidationError> &errors)
     }
 
     const std::unordered_set<std::string> optionalKeys = {
+        "global_shortcuts",
         "ai_mode",
         "ai_sub_mode",
         "auto_zoom",
@@ -601,6 +603,11 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
         }
     } else if (key == "preview_format") {
         m_settings.previewFormat = value;
+    } else if (key == "global_shortcuts") {
+        if (!parseBool(value, m_settings.globalShortcuts)) {
+            addError(InvalidValue, "global_shortcuts must be true/false or enabled/disabled");
+            return false;
+        }
     } else if (key == "start_minimized") {
         if (!parseBool(value, m_settings.startMinimized)) {
             addError(InvalidValue, "start_minimized must be true/false or enabled/disabled");
@@ -899,6 +906,7 @@ bool Config::save()
     file << "# Application Settings\n";
     file << "# Start application minimized to system tray\n";
     file << "start_minimized=" << (m_settings.startMinimized ? "enabled" : "disabled") << "\n";
+    file << "global_shortcuts=" << (m_settings.globalShortcuts ? "enabled" : "disabled") << "\n";
     file << "invert_gimbal_x=" << (m_settings.invertGimbalX ? "enabled" : "disabled") << "\n";
     file << "invert_gimbal_y=" << (m_settings.invertGimbalY ? "enabled" : "disabled") << "\n";
 

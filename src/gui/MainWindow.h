@@ -16,6 +16,7 @@
 #include "CameraPreviewWidget.h"
 #include "VideoEffectsWidget.h"
 
+class GlobalShortcuts;
 class PreviewWindow;
 class QSplitter;
 class QStackedWidget;
@@ -106,6 +107,7 @@ private:
     QLabel *m_deviceInfoLabel;
     QLabel *m_cameraWarningLabel;  // Warning for camera in use
     QLabel *m_statusLabel;
+    GlobalShortcuts *m_shortcuts;
     QCheckBox *m_startMinimizedCheckbox;
     QLabel *m_statusChip;
     QSplitter *m_splitter;

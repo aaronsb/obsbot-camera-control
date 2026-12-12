@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "GlobalShortcuts.h"
 #include "PreviewWindow.h"
 #include "VirtualCameraStreamer.h"
 
@@ -565,6 +566,25 @@ void MainWindow::setupUI()
 
     settingsPageLayout->addWidget(snapshotGroup);
     settingsPageLayout->addWidget(m_trackingWidget->gimbalControlGroup());
+
+    m_shortcuts = new GlobalShortcuts(settingsPage);
+    settingsPageLayout->addWidget(m_shortcuts);
+    connect(m_shortcuts, &GlobalShortcuts::recallPreset, this, [this](int index) {
+        if (m_controller->isConnected() && !QApplication::activeModalWidget())
+            m_ptzWidget->recallPreset(index);
+    });
+    connect(m_shortcuts, &GlobalShortcuts::toggleTracking, this, [this]() {
+        if (m_controller->isConnected() && !m_controller->isV4l2Only()
+                && !QApplication::activeModalWidget())
+            m_trackingWidget->toggleTracking();
+    });
+    connect(m_shortcuts, &QGroupBox::toggled, this, [this](bool enabled) {
+        auto settings = m_controller->getConfig().getSettings();
+        if (settings.globalShortcuts == enabled) return;
+        settings.globalShortcuts = enabled;
+        m_controller->getConfig().setSettings(settings);
+        m_controller->saveConfig();
+    });
 
     m_startMinimizedCheckbox = new QCheckBox(
         tr("Launch minimized / Close to tray"), settingsPage);
@@ -1277,6 +1297,7 @@ void MainWindow::loadConfiguration()
     m_ptzWidget->applyPresetStates(presetStates);
 
     // Application settings - block signals to prevent saving during initialization
+    m_shortcuts->setChecked(settings.globalShortcuts);
     m_startMinimizedCheckbox->blockSignals(true);
     m_startMinimizedCheckbox->setChecked(settings.startMinimized);
     m_startMinimizedCheckbox->blockSignals(false);

@@ -197,6 +197,7 @@ private:
     QCheckBox *m_sleepMicrophone;
     QCheckBox *m_gestureTracking;
     QCheckBox *m_gestureZoom;
+    QDoubleSpinBox *m_gestureZoomFactor;
     QComboBox *m_screenMode;
     bool m_portrait = false;
     QSlider *m_gainSlider;

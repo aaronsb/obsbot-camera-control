@@ -78,6 +78,7 @@ public:
         bool gesturesValid = false;
         bool gestureTracking = false;
         bool gestureZoom = false;
+        float gestureZoomFactor = 0.0f;
 
         // Status
         int zoomRatio;
@@ -139,6 +140,8 @@ public:
     bool setExposure(int shutterTime, bool automatic);
     bool setAntiFlicker(int frequency);
     bool setGestureControl(int gesture, bool enabled);
+    bool canSetGestureZoomFactor() const;
+    bool setGestureZoomFactor(double factor);
     bool setHardwareMirror(bool enabled);
     bool setMicrophoneDuringSleep(bool enabled);
     bool setSleepTimeout(int seconds);

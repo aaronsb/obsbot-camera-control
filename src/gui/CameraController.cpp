@@ -796,6 +796,27 @@ bool CameraController::setGestureControl(int gesture, bool enabled)
     return success;
 }
 
+// The bundled Linux SDK 2.1 exports Device::aiSetGestureZoomFactorR(float)
+// but omits it from dev.hpp. A weak reference keeps other SDKs usable.
+extern int32_t setDeviceGestureZoomFactor(Device *, float)
+    asm("_ZN6Device23aiSetGestureZoomFactorREf") __attribute__((weak));
+
+bool CameraController::canSetGestureZoomFactor() const
+{
+    return isTiny4k() && !m_v4l2Only && setDeviceGestureZoomFactor;
+}
+
+bool CameraController::setGestureZoomFactor(double factor)
+{
+    if (!m_connected || !canSetGestureZoomFactor() || !m_currentState.gesturesValid
+            || !(factor >= 1.0 && factor <= 4.0)) return false;
+    const bool success = executeCommand("Set gesture zoom factor", [this, factor]() {
+        return setDeviceGestureZoomFactor(m_device.get(), static_cast<float>(factor));
+    });
+    if (success) m_currentState.gestureZoomFactor = static_cast<float>(factor);
+    return success;
+}
+
 bool CameraController::setHardwareMirror(bool enabled)
 {
     if (!m_connected || m_v4l2Only || !isTiny4k()) return false;
@@ -1232,6 +1253,7 @@ void CameraController::updateState(bool includeImageControls)
             if (m_currentState.gesturesValid) {
                 m_currentState.gestureTracking = ai.gesture_target;
                 m_currentState.gestureZoom = ai.gesture_zoom;
+                m_currentState.gestureZoomFactor = ai.gesture_zoom_factor;
             }
         }
     }

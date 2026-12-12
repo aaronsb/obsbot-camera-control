@@ -186,6 +186,19 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
         m_controller->setGestureControl(1, enabled);
     });
     gesturesLayout->addWidget(m_gestureZoom);
+    auto *factorRow = new QHBoxLayout();
+    auto *factorLabel = new QLabel(tr("Zoom factor"), gesturesGroup);
+    m_gestureZoomFactor = new QDoubleSpinBox(gesturesGroup);
+    m_gestureZoomFactor->setRange(1.0, 4.0);
+    m_gestureZoomFactor->setSingleStep(0.05);
+    m_gestureZoomFactor->setSuffix(tr("×"));
+    m_gestureZoomFactor->setKeyboardTracking(false);
+    factorLabel->setBuddy(m_gestureZoomFactor);
+    factorRow->addWidget(factorLabel);
+    factorRow->addWidget(m_gestureZoomFactor, 1);
+    gesturesLayout->addLayout(factorRow);
+    connect(m_gestureZoomFactor, &QDoubleSpinBox::valueChanged,
+            m_controller, &CameraController::setGestureZoomFactor);
     deviceLayout->addWidget(gesturesGroup);
 
     QHBoxLayout *screenModeLayout = new QHBoxLayout();
@@ -594,6 +607,13 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
         m_screenMode->setCurrentIndex(m_portrait ? 1 : 0);
         m_gestureTracking->setEnabled(state.gesturesValid);
         m_gestureZoom->setEnabled(state.gesturesValid);
+        const bool factorValid = state.gesturesValid
+            && state.gestureZoomFactor >= 1.0f && state.gestureZoomFactor <= 4.0f;
+        m_gestureZoomFactor->setEnabled(factorValid && m_controller->canSetGestureZoomFactor());
+        if (factorValid && !m_gestureZoomFactor->hasFocus()) {
+            const QSignalBlocker blocker(m_gestureZoomFactor);
+            m_gestureZoomFactor->setValue(state.gestureZoomFactor);
+        }
         if (state.gesturesValid) {
             m_gestureTracking->setChecked(state.gestureTracking);
             m_gestureZoom->setChecked(state.gestureZoom);

@@ -169,6 +169,7 @@ The build script automatically:
 ### Tiny 4K controls
 - **Console → Reset Gimbal** centers the camera. Turn off AI tracking first.
 - **Console → Set Initial Position** saves the current camera angle and zoom for startup after confirmation.
+- **More → Gestures** lets you set the gesture zoom factor from 1× to 4× when the SDK supports it. The gesture setting is independent of the current zoom.
 
 ### System Tray
 - Click **X** button to minimize to tray (doesn't quit)

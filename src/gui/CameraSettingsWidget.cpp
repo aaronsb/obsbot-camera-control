@@ -146,20 +146,16 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
     sleepLayout->setSpacing(10);
     QHBoxLayout *sleepTimeLayout = new QHBoxLayout();
     sleepTimeLayout->addWidget(new QLabel("Sleep time:", sleepGroup));
-    QSpinBox *sleepTimeout = new QSpinBox(sleepGroup);
-    sleepTimeout->setRange(0, 65535);
-    sleepTimeout->setSuffix(" s");
-    sleepTimeout->setSpecialValueText("Disabled");
-    sleepTimeLayout->addWidget(sleepTimeout, 1);
+    m_sleepTimeout = new QSpinBox(sleepGroup);
+    m_sleepTimeout->setRange(0, 65535);
+    m_sleepTimeout->setSuffix(" s");
+    m_sleepTimeout->setSpecialValueText("Disabled");
+    sleepTimeLayout->addWidget(m_sleepTimeout, 1);
     sleepLayout->addLayout(sleepTimeLayout);
 
-    QTimer *sleepApplyTimer = new QTimer(this);
-    sleepApplyTimer->setSingleShot(true);
-    sleepApplyTimer->setInterval(400);
-    connect(sleepTimeout, QOverload<int>::of(&QSpinBox::valueChanged),
-            sleepApplyTimer, QOverload<>::of(&QTimer::start));
-    connect(sleepApplyTimer, &QTimer::timeout, this, [this, sleepTimeout]() {
-        m_controller->setSleepTimeout(sleepTimeout->value());
+    m_sleepTimeout->setKeyboardTracking(false);
+    connect(m_sleepTimeout, &QSpinBox::valueChanged, this, [this](int value) {
+        m_controller->setSleepTimeout(value);
     });
 
     QHBoxLayout *powerLayout = new QHBoxLayout();
@@ -180,41 +176,43 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
         new QGroupBox("Gestures", m_tiny4kDeviceGroup);
     QVBoxLayout *gesturesLayout = new QVBoxLayout(gesturesGroup);
     gesturesLayout->setContentsMargins(16, 16, 16, 16);
-    QCheckBox *gestureTracking = new QCheckBox("Tracking", gesturesGroup);
-    connect(gestureTracking, &QCheckBox::toggled, this, [this](bool enabled) {
+    m_gestureTracking = new QCheckBox("Tracking", gesturesGroup);
+    connect(m_gestureTracking, &QCheckBox::clicked, this, [this](bool enabled) {
         m_controller->setGestureControl(0, enabled);
     });
-    gesturesLayout->addWidget(gestureTracking);
-    QCheckBox *gestureZoom = new QCheckBox("Zoom", gesturesGroup);
-    connect(gestureZoom, &QCheckBox::toggled, this, [this](bool enabled) {
+    gesturesLayout->addWidget(m_gestureTracking);
+    m_gestureZoom = new QCheckBox("Zoom", gesturesGroup);
+    connect(m_gestureZoom, &QCheckBox::clicked, this, [this](bool enabled) {
         m_controller->setGestureControl(1, enabled);
     });
-    gesturesLayout->addWidget(gestureZoom);
+    gesturesLayout->addWidget(m_gestureZoom);
     deviceLayout->addWidget(gesturesGroup);
 
     QHBoxLayout *screenModeLayout = new QHBoxLayout();
     screenModeLayout->addWidget(new QLabel("Screen mode:", m_tiny4kDeviceGroup));
-    QComboBox *screenMode = new QComboBox(m_tiny4kDeviceGroup);
-    screenMode->addItem("Landscape", false);
-    screenMode->addItem("Portrait", true);
-    connect(screenMode, QOverload<int>::of(&QComboBox::activated),
-            this, [this, screenMode](int index) {
-        const bool portrait = screenMode->itemData(index).toBool();
+    m_screenMode = new QComboBox(m_tiny4kDeviceGroup);
+    m_screenMode->addItem("Landscape", false);
+    m_screenMode->addItem("Portrait", true);
+    connect(m_screenMode, QOverload<int>::of(&QComboBox::activated),
+            this, [this](int index) {
+        const bool portrait = m_screenMode->itemData(index).toBool();
+        m_screenMode->setCurrentIndex(m_portrait ? 1 : 0);
+        if (portrait == m_portrait) return;
         if (QMessageBox::warning(this, "Restart Camera",
                 "Changing screen mode restarts the camera. Continue?",
                 QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
             m_controller->setVerticalMode(portrait);
         }
     });
-    screenModeLayout->addWidget(screenMode, 1);
+    screenModeLayout->addWidget(m_screenMode, 1);
     deviceLayout->addLayout(screenModeLayout);
 
-    QCheckBox *sleepMicrophone =
+    m_sleepMicrophone =
         new QCheckBox("Microphone available during sleep", sleepGroup);
-    connect(sleepMicrophone, &QCheckBox::toggled, this, [this](bool enabled) {
+    connect(m_sleepMicrophone, &QCheckBox::clicked, this, [this](bool enabled) {
         m_controller->setMicrophoneDuringSleep(enabled);
     });
-    sleepLayout->addWidget(sleepMicrophone);
+    sleepLayout->addWidget(m_sleepMicrophone);
 
     QPushButton *factoryReset =
         new QPushButton("Factory Reset…", m_tiny4kDeviceGroup);
@@ -586,6 +584,21 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
 
     const bool tiny4k = m_controller->hasTiny4kCapabilities();
     m_tiny4kDeviceGroup->setVisible(tiny4k);
+    if (tiny4k) {
+        if (!m_sleepTimeout->hasFocus()) {
+            const QSignalBlocker blocker(m_sleepTimeout);
+            m_sleepTimeout->setValue(state.sleepSeconds);
+        }
+        m_sleepMicrophone->setChecked(state.sleepMicrophone);
+        m_portrait = state.portrait;
+        m_screenMode->setCurrentIndex(m_portrait ? 1 : 0);
+        m_gestureTracking->setEnabled(state.gesturesValid);
+        m_gestureZoom->setEnabled(state.gesturesValid);
+        if (state.gesturesValid) {
+            m_gestureTracking->setChecked(state.gestureTracking);
+            m_gestureZoom->setChecked(state.gestureZoom);
+        }
+    }
     m_gainRow->setVisible(tiny4k);
     m_backlightRow->setVisible(tiny4k);
     m_exposureAutoCheckBox->setVisible(!tiny4k);

@@ -1125,8 +1125,9 @@ void MainWindow::updateStatus()
     if (m_statusTimer->interval() != desiredInterval)
         m_statusTimer->setInterval(desiredInterval);
 
-    const bool imageTabVisible = !background && m_settingsWidget->isVisible();
-    const bool pollImageControls = imageTabVisible && (++m_pollTick % 4 == 0);
+    const bool settingsVisible = !background && (m_settingsWidget->isVisible()
+        || m_settingsWidget->moreGroup()->isVisible());
+    const bool pollImageControls = settingsVisible && (++m_pollTick % 4 == 0);
     auto state = m_controller->pollCurrentState(pollImageControls);
 
     QStringList statusParts;

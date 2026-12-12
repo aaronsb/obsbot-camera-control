@@ -71,6 +71,14 @@ public:
         int whiteBalance;    // 0=Auto, 1=Daylight, etc.
         int whiteBalanceKelvin; // Manual Kelvin value when white balance is manual
 
+        // Tiny 4K device settings
+        int sleepSeconds = 0;
+        bool sleepMicrophone = false;
+        bool portrait = false;
+        bool gesturesValid = false;
+        bool gestureTracking = false;
+        bool gestureZoom = false;
+
         // Status
         int zoomRatio;
         int devStatus;

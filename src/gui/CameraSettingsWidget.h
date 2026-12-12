@@ -193,6 +193,12 @@ private:
     QGroupBox *m_whiteBalanceGroupBox;
     QGroupBox *m_imageGroupBox;
     QWidget *m_tiny4kDeviceGroup;
+    QSpinBox *m_sleepTimeout;
+    QCheckBox *m_sleepMicrophone;
+    QCheckBox *m_gestureTracking;
+    QCheckBox *m_gestureZoom;
+    QComboBox *m_screenMode;
+    bool m_portrait = false;
     QSlider *m_gainSlider;
     QSlider *m_backlightSlider;
     QWidget *m_gainRow;

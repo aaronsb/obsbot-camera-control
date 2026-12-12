@@ -146,6 +146,7 @@ void CameraController::connectSdkDevice(const std::shared_ptr<Device> &dev)
     if (m_sdkGraceTimer) m_sdkGraceTimer->stop();
     m_sdkGraceElapsedMs = 0;
 
+    m_currentState.gesturesValid = false;
     m_device = dev;
     m_v4l2Only = false;
     m_connected = true;
@@ -785,9 +786,14 @@ bool CameraController::setAntiFlicker(int frequency)
 bool CameraController::setGestureControl(int gesture, bool enabled)
 {
     if (!m_connected || m_v4l2Only || !isOriginalTinyFamily()) return false;
-    return executeCommand("Set gesture control", [this, gesture, enabled]() {
+    const bool success = executeCommand("Set gesture control", [this, gesture, enabled]() {
         return m_device->aiSetGestureCtrlIndividualR(gesture, enabled);
     });
+    if (success) {
+        if (gesture == 0) m_currentState.gestureTracking = enabled;
+        if (gesture == 1) m_currentState.gestureZoom = enabled;
+    }
+    return success;
 }
 
 bool CameraController::setHardwareMirror(bool enabled)
@@ -1215,6 +1221,19 @@ void CameraController::updateState(bool includeImageControls)
         m_currentState.fovMode = status.tiny.fov;
     }
     m_currentState.devStatus = status.tiny.dev_status;
+    if (isTiny4k()) {
+        m_currentState.sleepSeconds = std::max<int>(0, status.tiny.auto_sleep_time);
+        m_currentState.sleepMicrophone = status.tiny.sleep_micro != 0;
+        m_currentState.portrait = status.tiny.vertical != 0;
+        if (includeImageControls) {
+            Device::AiStatus ai{};
+            m_currentState.gesturesValid = m_device->aiGetAiStatusR(&ai) == 0;
+            if (m_currentState.gesturesValid) {
+                m_currentState.gestureTracking = ai.gesture_target;
+                m_currentState.gestureZoom = ai.gesture_zoom;
+            }
+        }
+    }
     m_currentState.autoFramingEnabled = isOriginalTinyFamily()
         ? status.tiny.ai_target != 0
         : m_currentState.aiMode != Device::AiWorkModeNone;

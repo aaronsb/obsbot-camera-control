@@ -41,21 +41,7 @@ public:
     void applyPresetStates(const std::array<PresetState, 3> &presets);
     std::array<PresetState, 3> currentPresets() const;
 
-    struct ImagePresetState {
-        bool defined;
-        bool hdrEnabled;
-        int fovMode;
-        bool faceAE;
-        bool faceFocus;
-        bool brightnessAuto;
-        int brightness;
-        bool contrastAuto;
-        int contrast;
-        bool saturationAuto;
-        int saturation;
-        int whiteBalance;
-        int whiteBalanceKelvin;
-    };
+    using ImagePresetState = Config::CameraSettings::ImagePreset;
     void applyImagePresetStates(const std::array<ImagePresetState, 3> &presets);
     std::array<ImagePresetState, 3> currentImagePresets() const;
 

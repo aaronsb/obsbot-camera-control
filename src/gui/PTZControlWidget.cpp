@@ -100,6 +100,7 @@ PTZControlWidget::PTZControlWidget(CameraController *controller, QWidget *parent
             if (!name.isEmpty()) preset.name = name;
             preset.stack->setCurrentWidget(preset.recallButton);
             updateImagePresetLabel(i);
+            emit imagePresetUpdated(i);
         });
         updateImagePresetLabel(i);
     }
@@ -277,11 +278,8 @@ void PTZControlWidget::storeImagePreset(int index)
     preset.state.fovMode = m_settingsWidget->getFOVMode();
     preset.state.faceAE = m_settingsWidget->isFaceAEEnabled();
     preset.state.faceFocus = m_controller->getCurrentState().faceFocusEnabled;
-    preset.state.brightnessAuto = m_settingsWidget->isBrightnessAuto();
     preset.state.brightness = m_settingsWidget->getBrightness();
-    preset.state.contrastAuto = m_settingsWidget->isContrastAuto();
     preset.state.contrast = m_settingsWidget->getContrast();
-    preset.state.saturationAuto = m_settingsWidget->isSaturationAuto();
     preset.state.saturation = m_settingsWidget->getSaturation();
     preset.state.whiteBalance = m_settingsWidget->getWhiteBalance();
     preset.state.whiteBalanceKelvin = m_settingsWidget->getWhiteBalanceKelvin();
@@ -358,11 +356,11 @@ void PTZControlWidget::onRecallImagePreset()
     m_settingsWidget->setFOVMode(preset.state.fovMode);
     m_settingsWidget->setFaceAEEnabled(preset.state.faceAE);
     m_controller->setFaceFocus(preset.state.faceFocus);
-    m_settingsWidget->setBrightnessAuto(preset.state.brightnessAuto);
+    m_settingsWidget->setBrightnessAuto(false);
     m_settingsWidget->setBrightness(preset.state.brightness);
-    m_settingsWidget->setContrastAuto(preset.state.contrastAuto);
+    m_settingsWidget->setContrastAuto(false);
     m_settingsWidget->setContrast(preset.state.contrast);
-    m_settingsWidget->setSaturationAuto(preset.state.saturationAuto);
+    m_settingsWidget->setSaturationAuto(false);
     m_settingsWidget->setSaturation(preset.state.saturation);
     m_settingsWidget->setWhiteBalance(preset.state.whiteBalance);
     m_settingsWidget->setWhiteBalanceKelvin(preset.state.whiteBalanceKelvin);
@@ -388,6 +386,8 @@ void PTZControlWidget::applyImagePresetStates(const std::array<ImagePresetState,
     for (int i = 0; i < 3; ++i) {
         auto &ui = m_imagePresets[static_cast<size_t>(i)];
         ui.state = presets[static_cast<size_t>(i)];
+        ui.name = ui.state.name.empty() ? QString::number(i + 1)
+                                       : QString::fromStdString(ui.state.name);
         updateImagePresetLabel(i);
     }
 }
@@ -398,6 +398,7 @@ std::array<PTZControlWidget::ImagePresetState, 3> PTZControlWidget::currentImage
     for (int i = 0; i < 3; ++i) {
         const auto &ui = m_imagePresets[static_cast<size_t>(i)];
         out[static_cast<size_t>(i)] = ui.state;
+        out[i].name = ui.name.toStdString();
     }
     return out;
 }

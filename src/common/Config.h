@@ -77,6 +77,20 @@ public:
         std::string previewFormat; // Encoded as "widthxheight@fps" or "auto"
 
         std::array<PresetSlot, 3> presets;
+        struct ImagePreset {
+            bool defined = false;
+            std::string name;
+            bool hdrEnabled = false;
+            int fovMode = 0;
+            bool faceAE = false;
+            bool faceFocus = false;
+            int brightness = 50;
+            int contrast = 50;
+            int saturation = 50;
+            int whiteBalance = 0;
+            int whiteBalanceKelvin = 5000;
+        };
+        std::array<ImagePreset, 3> imagePresets{};
 
         // Application settings
         bool globalShortcuts = false;

@@ -1,5 +1,6 @@
 #include "Config.h"
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <iostream>
 #include <cstdlib>
@@ -20,6 +21,7 @@ Config::~Config()
 
 void Config::setDefaults()
 {
+    m_settings.imagePresets = {};
     m_settings.faceTracking = false;  // Default to off for safety
     m_settings.hdr = false;
     m_settings.fov = 0;               // Wide
@@ -151,7 +153,7 @@ bool Config::load(std::vector<ValidationError> &errors)
 
         // Remove inline comments from value
         size_t comment = value.find('#');
-        if (comment != std::string::npos) {
+        if (comment != std::string::npos && key.rfind("image_preset", 0) != 0) {
             value = value.substr(0, comment);
             value.erase(value.find_last_not_of(" \t\r\n") + 1);
         }
@@ -187,6 +189,7 @@ bool Config::load(std::vector<ValidationError> &errors)
     }
 
     const std::unordered_set<std::string> optionalKeys = {
+        "image_preset1", "image_preset2", "image_preset3",
         "global_shortcuts",
         "ai_mode",
         "ai_sub_mode",
@@ -284,6 +287,24 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
     };
 
     for (int i = 0; i < 3; ++i) {
+        if (key == "image_preset" + std::to_string(i + 1)) {
+            CameraSettings::ImagePreset p;
+            std::istringstream input(value);
+            auto validLevel = [](int v) { return v >= 0 && v <= 255; };
+            if (!(input >> p.hdrEnabled >> p.fovMode >> p.faceAE >> p.faceFocus
+                        >> p.brightness >> p.contrast >> p.saturation
+                        >> p.whiteBalance >> p.whiteBalanceKelvin >> std::quoted(p.name))
+                    || !(input >> std::ws).eof() || p.fovMode < 0 || p.fovMode > 3
+                    || !validLevel(p.brightness) || !validLevel(p.contrast)
+                    || !validLevel(p.saturation) || !validLevel(p.whiteBalance)
+                    || p.whiteBalanceKelvin < 0 || p.whiteBalanceKelvin > 10000) {
+                addError(InvalidValue, "Invalid image preset " + key);
+                return false;
+            }
+            p.defined = true;
+            m_settings.imagePresets[i] = p;
+            return true;
+        }
         std::string base = "preset" + std::to_string(i + 1) + "_";
         if (key.rfind(base, 0) == 0) {
             auto &preset = m_settings.presets[static_cast<size_t>(i)];
@@ -895,6 +916,16 @@ bool Config::save()
         file << "preset" << (i + 1) << "_pan=" << preset.pan << "\n";
         file << "preset" << (i + 1) << "_tilt=" << preset.tilt << "\n";
         file << "preset" << (i + 1) << "_zoom=" << preset.zoom << "\n\n";
+    }
+
+    file << "# Image presets: HDR FOV face-AE face-focus brightness contrast saturation WB Kelvin name\n";
+    for (size_t i = 0; i < m_settings.imagePresets.size(); ++i) {
+        const auto &p = m_settings.imagePresets[i];
+        if (!p.defined) continue;
+        file << "image_preset" << (i + 1) << "=" << p.hdrEnabled << " " << p.fovMode
+             << " " << p.faceAE << " " << p.faceFocus << " " << p.brightness
+             << " " << p.contrast << " " << p.saturation << " " << p.whiteBalance
+             << " " << p.whiteBalanceKelvin << " " << std::quoted(p.name) << "\n";
     }
 
     file << "# Audio auto gain control\n";

@@ -23,6 +23,7 @@ int main(int argc, char **argv)
     settings.presets[0] = {true, "Face", 0, 0, 1.15};
     settings.presets[1] = {true, "Desk", 0, 0, 1.00};
     settings.presets[2] = {true, "Closeup", 0, 0, 1.25};
+    settings.imagePresets[1] = {true, "Desk #2", true, 2, false, true, 42, 51, 67, 255, 4300};
     initial.setSettings(settings);
     if (!initial.save()) return 1;
 
@@ -44,6 +45,11 @@ int main(int argc, char **argv)
         std::cerr << "Saving the preview format changed the camera settings\n";
         return 1;
     }
+    const auto &image = saved.imagePresets[1];
+    if (saved.imagePresets[0].defined || !image.defined || image.name != "Desk #2" ||
+        !image.hdrEnabled || image.fovMode != 2 || image.faceAE || !image.faceFocus ||
+        image.brightness != 42 || image.contrast != 51 || image.saturation != 67 ||
+        image.whiteBalance != 255 || image.whiteBalanceKelvin != 4300) return 1;
     // Tiny 4K native fields of view and custom zoom use different SDK commands.
     const auto &presets = saved.presets;
     if (CameraController::originalTinyFovForZoom(presets[0].zoom) != Device::FovType65 ||

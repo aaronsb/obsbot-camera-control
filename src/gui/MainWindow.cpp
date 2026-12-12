@@ -417,6 +417,12 @@ void MainWindow::setupUI()
     m_settingsWidget->insertWidgetAt(2, m_trackingWidget->focusGroup());
     connect(m_ptzWidget, &PTZControlWidget::presetUpdated,
             this, &MainWindow::onPresetUpdated);
+    connect(m_ptzWidget, &PTZControlWidget::imagePresetUpdated, this, [this]() {
+        auto settings = m_controller->getConfig().getSettings();
+        settings.imagePresets = m_ptzWidget->currentImagePresets();
+        m_controller->getConfig().setSettings(settings);
+        m_controller->saveConfig();
+    });
     connect(m_trackingWidget, &TrackingControlWidget::invertControlsChanged,
             this, [this](bool invertX, bool invertY) {
         auto settings = m_controller->getConfig().getSettings();
@@ -1295,6 +1301,7 @@ void MainWindow::loadConfiguration()
         };
     }
     m_ptzWidget->applyPresetStates(presetStates);
+    m_ptzWidget->applyImagePresetStates(settings.imagePresets);
 
     // Application settings - block signals to prevent saving during initialization
     m_shortcuts->setChecked(settings.globalShortcuts);

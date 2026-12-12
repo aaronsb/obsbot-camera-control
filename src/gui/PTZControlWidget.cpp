@@ -191,7 +191,7 @@ void PTZControlWidget::storePreset(int index)
                        true, preset.name);
 }
 
-void PTZControlWidget::deletePreset(int index)
+void PTZControlWidget::clearPreset(int index)
 {
     if (index < 0 || index >= static_cast<int>(m_presets.size())) {
         return;
@@ -240,13 +240,13 @@ void PTZControlWidget::showPresetMenu(const QPoint &position)
     }
 
     QAction *updateAction = menu.addAction("Update");
-    QAction *deleteAction = menu.addAction("Delete");
+    QAction *clearAction = menu.addAction(tr("Clear"));
     QAction *renameAction = menu.addAction("Rename");
     QAction *selected = menu.exec(button->mapToGlobal(position));
     if (selected == updateAction) {
         storePreset(index);
-    } else if (selected == deleteAction) {
-        deletePreset(index);
+    } else if (selected == clearAction) {
+        clearPreset(index);
     } else if (selected == renameAction) {
         beginPresetRename(index);
     }
@@ -266,7 +266,7 @@ void PTZControlWidget::updatePresetLabel(int index)
     // Hardware-backed models can save a real gimbal position while reporting
     // zero for absolute pan/tilt, so do not present cached coordinates as fact.
     preset.recallButton->setToolTip(preset.defined
-        ? tr("Click to recall. Right-click to update, rename or delete.")
+        ? tr("Click to recall. Right-click to update, rename or clear.")
         : tr("Empty preset. Click to save."));
 }
 

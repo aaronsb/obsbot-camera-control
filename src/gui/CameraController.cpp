@@ -991,7 +991,7 @@ bool CameraController::renameHardwarePreset(int id, const QString &name)
 bool CameraController::deleteHardwarePreset(int id)
 {
     if (!m_connected || m_v4l2Only || !isTiny4k() || id < 0 || id >= 3) return false;
-    return executeCommand("Delete hardware preset", [this, id]() {
+    return executeCommand("Clear hardware preset", [this, id]() {
         return m_device->aiDelGimbalPresetR(id);
     });
 }

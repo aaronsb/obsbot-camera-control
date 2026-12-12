@@ -86,7 +86,7 @@ private:
 
     void updatePresetLabel(int index);
     void storePreset(int index);
-    void deletePreset(int index);
+    void clearPreset(int index);
     void beginPresetRename(int index);
     void updateImagePresetLabel(int index);
     void storeImagePreset(int index);

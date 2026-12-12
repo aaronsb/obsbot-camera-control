@@ -931,6 +931,29 @@ bool CameraController::saveHardwarePreset(int id, CameraState &state)
     return true;
 }
 
+void CameraController::recallImagePreset(const Config::CameraSettings::ImagePreset &preset)
+{
+    if (!m_connected || !preset.defined) return;
+    if (!m_v4l2Only) {
+        setHDR(preset.hdrEnabled);
+        // Custom zoom belongs to the position preset, not a native FOV.
+        if (preset.fovMode != Device::FovTypeNull) setFOV(preset.fovMode);
+        setFaceAE(preset.faceAE);
+        setFaceFocus(preset.faceFocus);
+    }
+    setBrightnessAuto(false);
+    setContrastAuto(false);
+    setSaturationAuto(false);
+    setBrightness(preset.brightness);
+    setContrast(preset.contrast);
+    setSaturation(preset.saturation);
+    if (preset.whiteBalance == Device::DevWhiteBalanceManual)
+        setWhiteBalanceManual(preset.whiteBalanceKelvin);
+    else
+        setWhiteBalance(preset.whiteBalance);
+    saveCameraSettings();
+}
+
 void CameraController::recallPositionPreset(int id, double pan, double tilt, double zoom)
 {
     if (!m_connected) return;

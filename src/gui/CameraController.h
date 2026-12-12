@@ -152,6 +152,7 @@ public:
     bool setCurrentViewAsBootPosition();
     static Device::FovType originalTinyFovForZoom(double zoom);
     bool saveHardwarePreset(int id, CameraState &state);
+    void recallImagePreset(const Config::CameraSettings::ImagePreset &preset);
     void recallPositionPreset(int id, double pan, double tilt, double zoom);
     bool setGimbalSpeed(double pitch, double pan);
     bool setTiny4kGain(int value);

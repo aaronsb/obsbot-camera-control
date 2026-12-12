@@ -352,18 +352,7 @@ void PTZControlWidget::onRecallImagePreset()
         return;
     }
 
-    m_settingsWidget->setHDREnabled(preset.state.hdrEnabled);
-    m_settingsWidget->setFOVMode(preset.state.fovMode);
-    m_settingsWidget->setFaceAEEnabled(preset.state.faceAE);
-    m_controller->setFaceFocus(preset.state.faceFocus);
-    m_settingsWidget->setBrightnessAuto(false);
-    m_settingsWidget->setBrightness(preset.state.brightness);
-    m_settingsWidget->setContrastAuto(false);
-    m_settingsWidget->setContrast(preset.state.contrast);
-    m_settingsWidget->setSaturationAuto(false);
-    m_settingsWidget->setSaturation(preset.state.saturation);
-    m_settingsWidget->setWhiteBalance(preset.state.whiteBalance);
-    m_settingsWidget->setWhiteBalanceKelvin(preset.state.whiteBalanceKelvin);
+    m_controller->recallImagePreset(preset.state);
 }
 
 void PTZControlWidget::updateImagePresetLabel(int index)

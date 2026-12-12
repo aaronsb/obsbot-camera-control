@@ -1342,6 +1342,7 @@ void CameraController::updateState(bool includeImageControls)
         m_currentState.sleepMicrophone = status.tiny.sleep_micro != 0;
         m_currentState.noiseReduction = status.tiny.noise_cancellation != 0;
         m_currentState.portrait = status.tiny.vertical != 0;
+        m_currentState.hardwareMirror = status.tiny.image_flip_hor != 0;
         if (includeImageControls) {
             Device::AiStatus ai{};
             m_currentState.gesturesValid = m_device->aiGetAiStatusR(&ai) == 0;

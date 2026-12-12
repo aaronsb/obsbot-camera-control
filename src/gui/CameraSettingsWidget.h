@@ -200,6 +200,7 @@ private:
     QCheckBox *m_gestureZoom;
     QDoubleSpinBox *m_gestureZoomFactor;
     QComboBox *m_screenMode;
+    QCheckBox *m_hardwareMirror;
     bool m_portrait = false;
     QSlider *m_gainSlider;
     QSlider *m_backlightSlider;

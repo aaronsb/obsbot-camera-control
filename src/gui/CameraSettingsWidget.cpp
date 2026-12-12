@@ -222,6 +222,11 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
     });
     screenModeLayout->addWidget(m_screenMode, 1);
     deviceLayout->addLayout(screenModeLayout);
+    m_hardwareMirror = new QCheckBox(tr("Mirror camera output"), m_tiny4kDeviceGroup);
+    m_hardwareMirror->setToolTip(tr("Flip the camera image horizontally in every application."));
+    connect(m_hardwareMirror, &QCheckBox::clicked,
+            m_controller, &CameraController::setHardwareMirror);
+    deviceLayout->addWidget(m_hardwareMirror);
 
     auto *microphone = new QGroupBox(tr("Microphone"), m_tiny4kDeviceGroup);
     auto *microphoneLayout = new QVBoxLayout(microphone);
@@ -615,6 +620,7 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
         m_noiseReduction->setEnabled(m_controller->canSetNoiseReduction());
         m_noiseReduction->setChecked(state.noiseReduction);
         m_sleepMicrophone->setChecked(state.sleepMicrophone);
+        m_hardwareMirror->setChecked(state.hardwareMirror);
         m_portrait = state.portrait;
         m_screenMode->setCurrentIndex(m_portrait ? 1 : 0);
         m_gestureTracking->setEnabled(state.gesturesValid);

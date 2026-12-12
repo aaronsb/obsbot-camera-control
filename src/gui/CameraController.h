@@ -76,6 +76,7 @@ public:
         bool sleepMicrophone = false;
         bool noiseReduction = false;
         bool portrait = false;
+        bool hardwareMirror = false;
         bool gesturesValid = false;
         bool gestureTracking = false;
         bool gestureZoom = false;

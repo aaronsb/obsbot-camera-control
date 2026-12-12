@@ -202,6 +202,8 @@ VideoEffectsWidget::VideoEffectsWidget(QWidget *parent)
     orientationLayout->setSpacing(6);
 
     m_horizontalFlipCheckBox = new QCheckBox(tr("Mirror"), orientationGroup);
+    m_horizontalFlipCheckBox->setToolTip(tr("Flip the preview and virtual camera output. "
+                                            "Enabling both mirror options cancels the effect here."));
     m_horizontalFlipCheckBox->setChecked(m_settings.horizontalFlip);
     connect(m_horizontalFlipCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
         m_settings.horizontalFlip = checked;

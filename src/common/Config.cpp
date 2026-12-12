@@ -153,7 +153,8 @@ bool Config::load(std::vector<ValidationError> &errors)
 
         // Remove inline comments from value
         size_t comment = value.find('#');
-        if (comment != std::string::npos && key.rfind("image_preset", 0) != 0) {
+        if (comment != std::string::npos && key.rfind("image_preset", 0) != 0
+                && key.find("_name") == std::string::npos) {
             value = value.substr(0, comment);
             value.erase(value.find_last_not_of(" \t\r\n") + 1);
         }

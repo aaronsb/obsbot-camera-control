@@ -54,6 +54,9 @@ PTZControlWidget::PTZControlWidget(CameraController *controller, QWidget *parent
             if (!name.isEmpty()) {
                 name.replace('\n', ' ');
                 name.replace('\r', ' ');
+                preset.stack->setCurrentWidget(preset.recallButton);
+                if (preset.defined && name != preset.name && m_controller->hasTiny4kCapabilities()
+                        && !m_controller->renameHardwarePreset(i, name)) return;
                 preset.name = name;
             }
             preset.stack->setCurrentWidget(preset.recallButton);
@@ -172,7 +175,7 @@ void PTZControlWidget::storePreset(int index)
 
     auto state = m_controller->getCurrentState();
     if (m_controller->hasTiny4kCapabilities()
-            && !m_controller->saveHardwarePreset(index, state)) {
+            && !m_controller->saveHardwarePreset(index, state, m_presets[index].name)) {
         return;
     }
     auto &preset = m_presets[static_cast<size_t>(index)];
@@ -192,6 +195,8 @@ void PTZControlWidget::deletePreset(int index)
         return;
     }
     auto &preset = m_presets[static_cast<size_t>(index)];
+    if (preset.defined && m_controller->hasTiny4kCapabilities()
+            && !m_controller->deleteHardwarePreset(index)) return;
     preset.defined = false;
     preset.name = QString::number(index + 1);
     updatePresetLabel(index);

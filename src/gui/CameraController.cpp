@@ -922,7 +922,41 @@ Device::FovType CameraController::originalTinyFovForZoom(double zoom)
     return Device::FovTypeNull;
 }
 
-bool CameraController::saveHardwarePreset(int id, CameraState &state)
+static void setPresetName(Device::PresetPosInfo &preset, QString name)
+{
+    // Hardware names are limited in bytes. Keep UTF-8 characters intact.
+    while (name.toUtf8().size() >= static_cast<int>(sizeof(preset.name)))
+        name.chop(name.back().isLowSurrogate() ? 2 : 1);
+    const auto bytes = name.toUtf8();
+    std::memset(preset.name, 0, sizeof(preset.name));
+    preset.name_len = bytes.size();
+    std::memcpy(preset.name, bytes.constData(), bytes.size());
+}
+
+bool CameraController::renameHardwarePreset(int id, const QString &name)
+{
+    if (!m_connected || m_v4l2Only || !isTiny4k() || id < 0 || id >= 3) return false;
+    // The dedicated rename command is Tiny 2 only. Re-save the original
+    // slot on Tiny 4K without sampling the camera's current position.
+    return executeCommand("Rename hardware preset", [this, id, name]() -> int32_t {
+        Device::PresetPosInfo preset{};
+        int32_t result = m_device->aiGetGimbalPresetInfoWithIdR(&preset, id);
+        if (result != 0) return result;
+        preset.id = id;
+        setPresetName(preset, name);
+        return m_device->aiAddGimbalPresetR(&preset);
+    });
+}
+
+bool CameraController::deleteHardwarePreset(int id)
+{
+    if (!m_connected || m_v4l2Only || !isTiny4k() || id < 0 || id >= 3) return false;
+    return executeCommand("Delete hardware preset", [this, id]() {
+        return m_device->aiDelGimbalPresetR(id);
+    });
+}
+
+bool CameraController::saveHardwarePreset(int id, CameraState &state, const QString &name)
 {
     if (!m_connected || m_v4l2Only || !isTiny4k()) return false;
     float attitude[3] = {};
@@ -938,9 +972,7 @@ bool CameraController::saveHardwarePreset(int id, CameraState &state)
     // cameraGetZoomAbsoluteR can still report the last manual zoom after
     // a native FOV change. Use the same framing as the Console.
     preset.zoom = static_cast<float>(magnification(state.zoom));
-    QByteArray name = QString("Preset %1").arg(id + 1).toUtf8();
-    preset.name_len = qMin(name.size(), 63);
-    std::memcpy(preset.name, name.constData(), preset.name_len);
+    setPresetName(preset, name);
     if (!executeCommand("Save hardware preset", [this, &preset]() {
             return m_device->aiAddGimbalPresetR(&preset);
         })) return false;

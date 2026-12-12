@@ -154,7 +154,9 @@ public:
     bool restoreFactorySettings();
     bool setCurrentViewAsBootPosition();
     static Device::FovType originalTinyFovForZoom(double zoom);
-    bool saveHardwarePreset(int id, CameraState &state);
+    bool saveHardwarePreset(int id, CameraState &state, const QString &name);
+    bool renameHardwarePreset(int id, const QString &name);
+    bool deleteHardwarePreset(int id);
     void recallImagePreset(const Config::CameraSettings::ImagePreset &preset);
     void recallPositionPreset(int id, double pan, double tilt, double zoom);
     bool setGimbalSpeed(double pitch, double pan);

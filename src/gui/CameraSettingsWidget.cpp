@@ -70,6 +70,10 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
     connect(m_exposureAutoCheckBox, &QCheckBox::toggled,
             this, &CameraSettingsWidget::onExposureAutoToggled);
     exposureLayout->addWidget(m_exposureAutoCheckBox);
+    m_enableAutoExposure = new QPushButton(tr("Enable Auto Exposure"), this);
+    m_enableAutoExposure->setToolTip(tr("Let the camera adjust exposure as lighting changes."));
+    m_enableAutoExposure->hide();
+    exposureLayout->addWidget(m_enableAutoExposure);
     m_exposureComboBox = new QComboBox(this);
     static const char *shutterNames[] = {
         "1/8000", "1/6400", "1/5000", "1/4000", "1/3200", "1/2500",
@@ -88,6 +92,19 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
     exposureLayout->addWidget(m_exposureComboBox);
     exposureLayout->addStretch();
     groupLayout->addLayout(exposureLayout);
+    m_autoExposureNotice = new QLabel(this);
+    m_autoExposureNotice->setWordWrap(true);
+    m_autoExposureNotice->hide();
+    groupLayout->addWidget(m_autoExposureNotice);
+    connect(m_enableAutoExposure, &QPushButton::clicked, this, [this]() {
+        m_autoExposureRequested = true;
+        m_controller->setExposure(Device::DevShutterTime_Auto, true);
+    });
+    connect(m_controller, &CameraController::cameraDisconnected, this, [this]() {
+        m_autoExposureRequested = false;
+        m_enableAutoExposure->hide();
+        m_autoExposureNotice->hide();
+    });
 
     QHBoxLayout *antiFlickerLayout = new QHBoxLayout();
     antiFlickerLayout->addWidget(new QLabel("Anti-flicker:", this));
@@ -649,6 +666,17 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
     }
     m_gainRow->setVisible(tiny4k);
     m_backlightRow->setVisible(tiny4k && m_controller->getBacklightCompensationRange().valid);
+    const bool nativeAuto = tiny4k && m_controller->isConnected() && !m_controller->isV4l2Only();
+    const bool confirmed = state.exposureModeKnown && state.exposureAuto;
+    m_enableAutoExposure->setVisible(nativeAuto);
+    m_enableAutoExposure->setEnabled(nativeAuto && !confirmed);
+    m_enableAutoExposure->setText(confirmed ? tr("Auto Exposure On") : tr("Enable Auto Exposure"));
+    if (!nativeAuto || confirmed)
+        m_autoExposureRequested = false;
+    m_autoExposureNotice->setVisible(nativeAuto && (m_autoExposureRequested || !state.exposureModeKnown));
+    m_autoExposureNotice->setText(m_autoExposureRequested
+        ? tr("The camera did not confirm auto exposure. Unplug and reconnect it to restore its startup mode.")
+        : tr("Exposure mode unavailable."));
     m_exposureAutoCheckBox->setVisible(!tiny4k);
     m_exposureLabel->setVisible(!tiny4k);
     m_exposureComboBox->setVisible(!tiny4k);

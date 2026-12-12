@@ -54,6 +54,7 @@ public:
         int manualFocusValue;  // 0-100, motor position when in manual focus
         int trackingStyle;
         bool exposureAuto;
+        bool exposureModeKnown = false;
         int exposure;
         int antiFlicker;
         int gain;
@@ -256,6 +257,7 @@ private:
 
     // Helper
     bool executeCommand(const QString &description, std::function<int32_t()> command);
+    void readExposure();
     void updateState(bool includeImageControls = true);
     void applyImageOverrides();
     void refreshControlRanges();

@@ -158,6 +158,9 @@ private:
     QComboBox *m_fovComboBox;
     QCheckBox *m_faceAECheckBox;
     QCheckBox *m_exposureAutoCheckBox;
+    QPushButton *m_enableAutoExposure;
+    QLabel *m_autoExposureNotice;
+    bool m_autoExposureRequested = false;
     QLabel *m_exposureLabel;
     QComboBox *m_exposureComboBox;
     QComboBox *m_antiFlickerComboBox;

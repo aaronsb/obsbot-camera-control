@@ -148,6 +148,7 @@ void CameraController::connectSdkDevice(const std::shared_ptr<Device> &dev)
 
     // A newly connected device has not reported its tracking style yet.
     m_currentState.trackingStyle = m_config.getSettings().trackingStyle;
+    m_currentState.exposureModeKnown = false;
     m_currentState.gesturesValid = false;
     m_device = dev;
     m_v4l2Only = false;
@@ -767,12 +768,31 @@ bool CameraController::setTrackingStyle(int style)
     return success;
 }
 
+void CameraController::readExposure()
+{
+    int32_t shutter = m_currentState.exposure;
+    bool automatic = m_currentState.exposureAuto;
+    m_currentState.exposureModeKnown =
+        m_device->cameraGetExposureAbsolute(shutter, automatic) == 0;
+    if (!m_currentState.exposureModeKnown) return;
+
+    m_currentState.exposureAuto = automatic;
+    if (!automatic || !isTiny4k())
+        m_currentState.exposure = clampToRange(shutter, m_exposureRange, 9, 42);
+}
+
 bool CameraController::setExposure(int shutterTime, bool automatic)
 {
     if (!m_connected || m_v4l2Only) return false;
-    // Tiny 4K firmware 1.2.6.2 cannot restore its boot exposure mode
-    // after a manual or shutter-priority write without a USB power cycle.
-    if (isTiny4k()) return false;
+    if (isTiny4k()) {
+        // Firmware 1.2.6.2 can get stuck after a manual or shutter-priority
+        // write. Only request full auto, and verify it through the SDK.
+        if (!automatic) return false;
+        const int result = m_device->cameraSetExposureAbsolute(Device::DevShutterTime_Auto, true);
+        readExposure();
+        emit stateChanged(m_currentState);
+        return result == 0 && m_currentState.exposureModeKnown && m_currentState.exposureAuto;
+    }
     int clamped = clampToRange(shutterTime, m_exposureRange, 9, 42);
 
     bool success = executeCommand(automatic ? "Enable auto exposure" : "Set exposure",
@@ -1387,14 +1407,7 @@ void CameraController::updateState(bool includeImageControls)
     if (m_device->cameraGetImageSharpR(sharpness) == 0)
         m_currentState.sharpness = clampToRange(sharpness, m_sharpnessRange, 0, 100);
 
-    if (!isTiny4k()) {
-        int32_t exposure = m_currentState.exposure;
-        bool exposureAuto = m_currentState.exposureAuto;
-        if (m_device->cameraGetExposureAbsolute(exposure, exposureAuto) == 0) {
-            m_currentState.exposure = clampToRange(exposure, m_exposureRange, 9, 42);
-            m_currentState.exposureAuto = exposureAuto;
-        }
-    }
+    readExposure();
     if (isTiny4k()) {
         V4l2Backend backend;
         if (backend.open(m_device->videoDevPath())) {

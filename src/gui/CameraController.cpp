@@ -1074,9 +1074,11 @@ bool CameraController::setTiny4kBacklightCompensation(int value)
     V4l2Backend backend;
     if (!backend.open(m_device->videoDevPath())) return false;
     int clamped = clampToRange(value, m_backlightRange, 0, 18);
-    bool success = backend.setBacklightCompensation(clamped);
-    if (success) m_currentState.backlightCompensation = clamped;
-    return success;
+    if (!backend.setBacklightCompensation(clamped)) return false;
+    const int applied = backend.getBacklightCompensation();
+    if (applied < 0) return false;
+    m_currentState.backlightCompensation = applied;
+    return applied == clamped;
 }
 
 bool CameraController::setBrightness(int value)

@@ -1,5 +1,6 @@
 #include "CameraSettingsWidget.h"
 #include <QStandardItemModel>
+#include <QToolTip>
 #include <QMessageBox>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -109,6 +110,7 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
     auto addUvcSlider = [this, groupLayout](QLabel *caption,
                                              QWidget *&rowWidget,
                                              QSlider *&slider,
+                                             int &lastAccepted,
                                              auto setter) {
         rowWidget = new QWidget(this);
         QHBoxLayout *row = new QHBoxLayout(rowWidget);
@@ -118,25 +120,33 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
         row->addWidget(slider, 1);
         QPushButton *reset = new QPushButton("Reset", this);
         row->addWidget(reset);
-        connect(slider, &QSlider::valueChanged, this, [this, setter](int value) {
-            (m_controller->*setter)(value);
+        slider->setAccessibleName(caption->text());
+        connect(slider, &QSlider::valueChanged, this,
+                [this, slider, setter, &lastAccepted](int value) {
+            if (!(m_controller->*setter)(value)) {
+                const QSignalBlocker blocker(slider);
+                slider->setValue(lastAccepted);
+                QToolTip::showText(slider->mapToGlobal(slider->rect().center()),
+                                   tr("Could not apply this camera setting."), slider);
+                return;
+            }
+            lastAccepted = value;
             m_commandTimer->start(1000);
         });
         groupLayout->addWidget(rowWidget);
         return reset;
     };
     QPushButton *gainReset = addUvcSlider(
-        alignedLabel("Gain:"), m_gainRow, m_gainSlider, &CameraController::setTiny4kGain);
+        alignedLabel("Gain:"), m_gainRow, m_gainSlider, m_lastGain,
+        &CameraController::setTiny4kGain);
     connect(gainReset, &QPushButton::clicked, this, [this]() {
         auto range = m_controller->getGainRange();
         if (range.valid) m_gainSlider->setValue(range.defaultValue);
     });
-    m_compensationLabel = alignedLabel(tr("Backlight:"));
+    // A UVC backlight range alone does not establish an EV scale.
     QPushButton *backlightReset = addUvcSlider(
-        m_compensationLabel, m_backlightRow, m_backlightSlider,
+        alignedLabel(tr("Backlight:")), m_backlightRow, m_backlightSlider, m_lastBacklight,
         &CameraController::setTiny4kBacklightCompensation);
-    connect(m_backlightSlider, &QSlider::valueChanged,
-            this, &CameraSettingsWidget::updateCompensationLabel);
     connect(backlightReset, &QPushButton::clicked, this, [this]() {
         auto range = m_controller->getBacklightCompensationRange();
         if (range.valid) m_backlightSlider->setValue(range.defaultValue);
@@ -672,8 +682,10 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
             slider->setValue(value);
             slider->blockSignals(false);
         };
-        syncSlider(m_gainSlider, state.gain);
-        syncSlider(m_backlightSlider, state.backlightCompensation);
+        m_lastGain = state.gain;
+        m_lastBacklight = state.backlightCompensation;
+        syncSlider(m_gainSlider, m_lastGain);
+        syncSlider(m_backlightSlider, m_lastBacklight);
 
         m_exposureAutoCheckBox->blockSignals(true);
         m_exposureAutoCheckBox->setChecked(state.exposureAuto);
@@ -696,8 +708,6 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
         // These are UI-only flags (camera doesn't have auto brightness/contrast/saturation)
         // The checkboxes are only updated via user interaction or config load
     }
-
-    if (tiny4k) updateCompensationLabel();
 
     // Always update slider values when in auto mode (to show polled values)
     // When not in auto mode, only update if not user-initiated
@@ -758,25 +768,6 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
     }
 }
 
-void CameraSettingsWidget::updateCompensationLabel()
-{
-    const auto range = m_controller->getBacklightCompensationRange();
-    // Original Tiny 4K exposes the SDK's third-stop EV scale through
-    // UVC backlight compensation. Leave other ranges in driver units.
-    if (range.valid && range.min == Device::DevAEEvBias_NEG_3_0
-            && range.max == Device::DevAEEvBias_3_0 && range.step == 1
-            && range.defaultValue == Device::DevAEEvBias_0) {
-        const double ev = (m_backlightSlider->value() - Device::DevAEEvBias_0) / 3.0;
-        const QString value = (ev > 0 ? QStringLiteral("+") : QString())
-            + locale().toString(ev, 'f', 1);
-        m_compensationLabel->setText(tr("EV %1").arg(value));
-        m_backlightSlider->setToolTip(tr("Exposure compensation (−3 to +3 EV)"));
-    } else {
-        m_compensationLabel->setText(tr("Backlight:"));
-    }
-    m_backlightSlider->setAccessibleName(m_compensationLabel->text());
-}
-
 void CameraSettingsWidget::applyControlRanges()
 {
     if (!m_controller) {
@@ -818,7 +809,8 @@ void CameraSettingsWidget::applyControlRanges()
     applyRange(m_controller->getGainRange(), m_gainSlider,
                m_gainRangeApplied, QStringLiteral("UVC gain (%1-%2)"));
     applyRange(m_controller->getBacklightCompensationRange(), m_backlightSlider,
-               m_backlightRangeApplied, QStringLiteral("Backlight compensation (%1-%2)"));
+               m_backlightRangeApplied, tr("Camera backlight compensation (%1–%2). "
+                                            "For software exposure, use FX → Tone → Exposure."));
 
     const auto antiFlickerRange = m_controller->getAntiFlickerRange();
     if (antiFlickerRange.valid) {

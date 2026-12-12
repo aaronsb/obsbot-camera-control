@@ -171,7 +171,8 @@ The build script automatically:
 - **Console → Reset Gimbal** centers the camera. Turn off AI tracking first.
 - **Console → Set Initial Position** saves the current camera angle and zoom for startup after confirmation.
 - **More → Gestures** lets you set the gesture zoom factor from 1× to 4× when the SDK supports it. The gesture setting is independent of the current zoom.
-- **Image → Exposure** shows EV compensation for cameras reporting the 19-step backlight range with a neutral value of 9. Reset returns to 0 EV.
+- **Image → Exposure → Backlight** adjusts the camera's UVC backlight compensation. Its effect depends on camera firmware and lighting.
+- **FX → Tone → Exposure** adjusts exposure in EV for the preview, snapshots and virtual camera. Select the virtual camera in other apps to see this adjustment.
 
 ### Global shortcuts
 Enable **Settings → Global Shortcuts** to ask the desktop to assign shortcuts. The suggested bindings are **Ctrl+Alt+1**, **Ctrl+Alt+2**, and **Ctrl+Alt+3** for saved position presets and **Ctrl+Alt+G** for AI tracking. Empty slots are ignored.

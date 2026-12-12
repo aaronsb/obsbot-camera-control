@@ -204,8 +204,8 @@ private:
     bool m_portrait = false;
     QSlider *m_gainSlider;
     QSlider *m_backlightSlider;
-    QLabel *m_compensationLabel;
-    void updateCompensationLabel();
+    int m_lastGain = 0;
+    int m_lastBacklight = 0;
     QWidget *m_gainRow;
     QWidget *m_backlightRow;
     bool m_gainRangeApplied = false;

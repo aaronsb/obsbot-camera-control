@@ -8,6 +8,7 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLocale>
 #include <QPushButton>
 #include <QSlider>
 #include <QVBoxLayout>
@@ -71,7 +72,9 @@ VideoEffectsWidget::VideoEffectsWidget(QWidget *parent)
         QSlider *slider = createSlider(this);
         slider->setValue(sliderPositionForRange(initial, min, max));
         bindSlider(slider, min, max, std::move(setter), initial);
-        groupLayout->addWidget(createLabeledSlider(label, slider));
+        auto *row = createLabeledSlider(label, slider);
+        groupLayout->addWidget(row);
+        return row;
     };
 
     // Tone adjustments
@@ -86,10 +89,20 @@ VideoEffectsWidget::VideoEffectsWidget(QWidget *parent)
         m_settings.contrast = v;
         emitSettingsChanged();
     });
-    addSlider(toneLayout, tr("Exposure"), -2.0f, 2.0f, m_settings.exposure, [this](float v) {
+    auto *exposureRow = addSlider(toneLayout, tr("Exposure"), -2.0f, 2.0f, m_settings.exposure, [this](float v) {
         m_settings.exposure = v;
         emitSettingsChanged();
     });
+    auto *exposureValue = new QLabel(exposureRow);
+    exposureValue->setMinimumWidth(exposureValue->fontMetrics().horizontalAdvance("+2.00 EV"));
+    exposureRow->layout()->addWidget(exposureValue);
+    auto showExposure = [this, exposureValue]() {
+        const float ev = m_settings.exposure;
+        exposureValue->setText(tr("%1 EV").arg((ev > 0 ? QStringLiteral("+") : QString())
+                                               + locale().toString(ev, 'f', 2)));
+    };
+    connect(this, &VideoEffectsWidget::effectsChanged, this, showExposure);
+    showExposure();
     addSlider(toneLayout, tr("Highlights"), -0.5f, 0.5f, m_settings.highlights, [this](float v) {
         m_settings.highlights = v;
         emitSettingsChanged();

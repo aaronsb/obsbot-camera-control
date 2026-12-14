@@ -65,6 +65,9 @@ public:
         // Status
         int zoomRatio;
         int devStatus;
+
+        // Power
+        int autoSleepSeconds;  // Camera's auto sleep timer; 0 or less means off
     };
 
     struct ParamRange {
@@ -94,6 +97,9 @@ public:
     // True for models that track with a motorised gimbal (Tiny and Tail
     // families). Meet-family cameras frame by digital zoom and crop instead.
     bool hasGimbal() const;
+    // True for models whose auto sleep timer the SDK can set (Tiny, Tiny 4K,
+    // Tiny 2 and Meet series), when connected through the SDK.
+    bool supportsAutoSleep() const;
 
     // Tracking controls
     bool enableAutoFraming(bool enabled);
@@ -115,6 +121,9 @@ public:
     bool setFaceAE(bool enabled);
     bool setFaceFocus(bool enabled);
     bool setFocusAbsolute(int position, bool autoFocus);
+
+    // Power
+    bool setAutoSleepTime(int seconds);  // 0 turns auto sleep off
 
     // Image controls
     void setBrightnessAuto(bool enabled) { m_currentState.brightnessAuto = enabled; }

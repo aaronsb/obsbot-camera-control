@@ -31,6 +31,7 @@ A native Qt6 application for controlling OBSBOT cameras on Linux. Provides full 
 - **HDR** - High Dynamic Range for better exposure
 - **Face AE/Focus** - Face-based auto exposure and auto focus
 - **White Balance** - Multiple presets (auto, daylight, fluorescent, etc.)
+- **Auto Sleep** - Let the camera sleep, light off, when no app is using it
 
 ### Live Preview
 - **Camera Preview** - Real-time video preview with automatic aspect ratio detection

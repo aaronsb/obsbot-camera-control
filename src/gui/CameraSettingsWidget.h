@@ -24,6 +24,7 @@ public:
 
     void updateFromState(const CameraController::CameraState &state);
     void setV4l2Mode(bool v4l2Only);
+    void setAutoSleepSupported(bool supported);
 
     // Getters for current UI state
     bool isHDREnabled() const { return m_hdrCheckBox->isChecked(); }
@@ -124,6 +125,7 @@ private slots:
     void onSaturationChanged(int value);
     void onWhiteBalanceChanged(int index);
     void onWhiteBalanceKelvinChanged(int value);
+    void onAutoSleepChanged(int index);
 
 private:
     CameraController *m_controller;
@@ -144,6 +146,10 @@ private:
     QSlider *m_whiteBalanceKelvinSlider;
     QLabel *m_whiteBalanceKelvinLabel;
 
+    // Power
+    QGroupBox *m_powerGroupBox;
+    QComboBox *m_autoSleepComboBox;
+
     bool m_userInitiated;  // Track if change was user-initiated
     QTimer *m_commandTimer;  // Debounce timer for command completion
     bool m_brightnessRangeApplied = false;
@@ -154,6 +160,7 @@ private:
     void applyControlRanges();
     void updateWhiteBalanceControls(int mode);
     void updateWhiteBalanceKelvinLabel(int value);
+    void selectAutoSleep(int seconds);
 
     QGroupBox *m_advancedGroupBox;
 };

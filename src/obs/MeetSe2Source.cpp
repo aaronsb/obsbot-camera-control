@@ -4,12 +4,16 @@
 #include <QDir>
 #include <obs-module.h>
 #include <util/platform.h>
-#include <memory>
+#include <chrono>
+#include <condition_variable>
 #include <mutex>
+#include <thread>
 
 OBS_DECLARE_MODULE()
 
 namespace {
+
+constexpr auto kReconnectDelay = std::chrono::seconds(1);
 
 struct CameraPort {
     std::string port;
@@ -37,6 +41,8 @@ public:
         update(settings);
     }
 
+    ~CameraSource() { stop(); }
+
     void update(obs_data_t *settings)
     {
         const std::lock_guard<std::mutex> lock(m_mutex);
@@ -47,6 +53,8 @@ public:
         if (port == m_port && mode == m_mode)
             return;
         stop();
+        if (port != m_port)
+            m_capturePort = port;
         m_port = port;
         m_mode = mode;
         if (m_visible)
@@ -56,6 +64,8 @@ public:
     void setVisible(bool visible)
     {
         const std::lock_guard<std::mutex> lock(m_mutex);
+        if (visible == m_visible)
+            return;
         m_visible = visible;
         if (visible)
             start();
@@ -66,27 +76,63 @@ public:
 private:
     void start()
     {
-        if (m_capture)
-            return;
-        std::string device;
-        if (m_port.empty()) {
-            const auto cameras = cameraPorts();
-            if (!cameras.empty())
-                device = cameras.front().device;
-        } else {
-            device = V4l2Backend::findObsbotDevice(m_port);
+        {
+            const std::lock_guard<std::mutex> lock(m_captureMutex);
+            m_stopping = false;
         }
-        if (device.empty()) {
-            blog(LOG_WARNING, "[Meet SE 2] Camera unavailable");
-            return;
-        }
+        m_captureThread = std::thread(&CameraSource::captureWhileVisible, this);
+    }
 
-        m_capture = std::make_unique<MeetSe2Preview>(QString::fromStdString(device),
-            QString::fromStdString(V4l2Backend::meetSe2UsbAddress(device)), *m_mode,
-            [this](const QImage &image) {
+    void stop()
+    {
+        if (!m_captureThread.joinable())
+            return;
+        {
+            const std::lock_guard<std::mutex> lock(m_captureMutex);
+            m_stopping = true;
+        }
+        m_captureChanged.notify_one();
+        m_captureThread.join();
+    }
+
+    void captureWhileVisible()
+    {
+        QString lastError;
+        for (;;) {
+            bool receivedVideo = false;
+            const auto error = captureVideo(!lastError.isEmpty(), receivedVideo);
+
+            std::unique_lock<std::mutex> lock(m_captureMutex);
+            if (m_stopping)
+                return;
+            if (!error.isEmpty() && (receivedVideo || error != lastError))
+                blog(LOG_WARNING, "[Meet SE 2] %s Retrying.", qPrintable(error));
+            lastError = error;
+            if (m_captureChanged.wait_for(lock, kReconnectDelay, [this] { return m_stopping; }))
+                return;
+        }
+    }
+
+    QString captureVideo(bool reconnecting, bool &receivedVideo)
+    {
+        const auto device = m_capturePort.empty() ? V4l2Backend::findMeetSe2Device()
+                                                  : V4l2Backend::findObsbotDevice(m_capturePort);
+        const auto address = V4l2Backend::meetSe2UsbAddress(device);
+        const auto port = V4l2Backend::meetSe2UsbPort(device);
+        if (address.empty() || port.empty() || (!m_capturePort.empty() && port != m_capturePort))
+            return QObject::tr("Meet SE 2 camera unavailable.");
+
+        // Keep the auto-selected port through retries and scene changes.
+        m_capturePort = port;
+        bool finished = false;
+        MeetSe2Preview capture(QString::fromStdString(device), QString::fromStdString(address), *m_mode,
+            [this, reconnecting, &receivedVideo](const QImage &image) {
                 auto rgba = image.convertToFormat(QImage::Format_RGBA8888);
                 if (rgba.isNull())
                     return;
+                if (reconnecting && !receivedVideo)
+                    blog(LOG_INFO, "[Meet SE 2] Camera reconnected");
+                receivedVideo = true;
                 obs_source_frame frame{};
                 frame.format = VIDEO_FORMAT_RGBA;
                 frame.full_range = true;
@@ -97,21 +143,25 @@ private:
                 frame.timestamp = os_gettime_ns();
                 obs_source_output_video(m_source, &frame);
             });
-        QObject::connect(m_capture.get(), &QThread::finished, m_capture.get(), [this] {
-            if (!m_capture->errorString().isEmpty())
-                blog(LOG_WARNING, "[Meet SE 2] %s", qPrintable(m_capture->errorString()));
+        QObject::connect(&capture, &QThread::finished, &capture, [this, &finished] {
+            {
+                const std::lock_guard<std::mutex> lock(m_captureMutex);
+                finished = true;
+            }
+            m_captureChanged.notify_one();
         }, Qt::DirectConnection);
-        m_capture->start();
-    }
 
-    void stop()
-    {
-        if (m_capture) {
-            m_capture->requestInterruption();
-            m_capture->wait();
-            m_capture.reset();
-            obs_source_output_video(m_source, nullptr);
+        {
+            std::unique_lock<std::mutex> lock(m_captureMutex);
+            if (m_stopping)
+                return {};
+            capture.start();
+            m_captureChanged.wait(lock, [this, &finished] { return m_stopping || finished; });
         }
+        capture.requestInterruption();
+        capture.wait();
+        obs_source_output_video(m_source, nullptr);
+        return capture.errorString();
     }
 
     obs_source_t *m_source;
@@ -119,7 +169,13 @@ private:
     std::string m_port;
     const MeetSe2Preview::Mode *m_mode = nullptr;
     bool m_visible = false;
-    std::unique_ptr<MeetSe2Preview> m_capture;
+
+    // Settings and the selected port are changed between capture thread runs.
+    std::string m_capturePort;
+    std::thread m_captureThread;
+    std::mutex m_captureMutex;
+    std::condition_variable m_captureChanged;
+    bool m_stopping = false;
 };
 
 obs_properties_t *properties(void *)
@@ -147,11 +203,7 @@ bool obs_module_load()
     info.output_flags = OBS_SOURCE_ASYNC_VIDEO;
     info.get_name = [](void *) { return "OBSBOT Meet SE 2 (USB)"; };
     info.create = [](obs_data_t *settings, obs_source_t *source) -> void * { return new CameraSource(source, settings); };
-    info.destroy = [](void *data) {
-        auto *camera = static_cast<CameraSource *>(data);
-        camera->setVisible(false);
-        delete camera;
-    };
+    info.destroy = [](void *data) { delete static_cast<CameraSource *>(data); };
     info.show = [](void *data) { static_cast<CameraSource *>(data)->setVisible(true); };
     info.hide = [](void *data) { static_cast<CameraSource *>(data)->setVisible(false); };
     info.update = [](void *data, obs_data_t *settings) { static_cast<CameraSource *>(data)->update(settings); };

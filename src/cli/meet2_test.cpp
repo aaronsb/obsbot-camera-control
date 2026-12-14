@@ -122,6 +122,9 @@ int main(int argc, char **argv)
         }
     }
 
+    if (const auto path = V4l2Backend::findMeetSe2Device(); !path.empty())
+        return runMeetSe2Cli(path, config, interactive);
+
     // Device detection callback
     atomic_bool device_connected{false};
     auto onDevChanged = [&device_connected](std::string dev_sn, bool connected, void *param) {
@@ -151,10 +154,10 @@ int main(int argc, char **argv)
 
     auto dev_list = Devices::get().getDevList();
     if (dev_list.empty()) {
-        const auto path = V4l2Backend::findObsbotDevice();
-        if (!path.empty() && !V4l2Backend::meetSe2UsbPort(path).empty())
-            return runMeetSe2Cli(path, config, interactive);
         Devices::get().close();
+        if (const auto path = V4l2Backend::findMeetSe2Device(); !path.empty())
+            return runMeetSe2Cli(path, config, interactive);
+        const auto path = V4l2Backend::findObsbotDevice();
         if (path.empty()) {
             cerr << "No OBSBOT devices found." << endl;
         } else {

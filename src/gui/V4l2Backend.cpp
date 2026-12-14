@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -13,16 +14,89 @@
 #include <linux/usb/video.h>
 #include <linux/uvcvideo.h>
 #include <linux/videodev2.h>
+#include <mutex>
+#include <thread>
 
 namespace {
 
 using MeetSe2ExtensionPayload = std::array<unsigned char, 60>;
+constexpr uint16_t kMeetSe2GetAutoSleep = 0xa182;
+constexpr uint16_t kMeetSe2SetAutoSleep = 0xa1c2;
+constexpr uint16_t kMeetSe2SetSleeping = 0xa0c2;
+std::mutex meetSe2FramedMutex;
+uint16_t meetSe2FrameSequence = 1;
 
-bool queryMeetSe2Extension(int fd, unsigned char request, MeetSe2ExtensionPayload &data)
+bool queryMeetSe2Extension(int fd, unsigned char request, MeetSe2ExtensionPayload &data, uint8_t selector = 6)
 {
-    // Meet SE 2 extension unit 2, status and settings selector 6.
-    uvc_xu_control_query query{2, 6, request, static_cast<uint16_t>(data.size()), data.data()};
+    uvc_xu_control_query query{2, selector, request, static_cast<uint16_t>(data.size()), data.data()};
     return ioctl(fd, UVCIOC_CTRL_QUERY, &query) == 0;
+}
+
+void writeLe16(MeetSe2ExtensionPayload &payload, size_t offset, uint16_t value)
+{
+    payload[offset] = value & 0xff;
+    payload[offset + 1] = value >> 8;
+}
+
+uint16_t readLe16(const MeetSe2ExtensionPayload &payload, size_t offset)
+{
+    return payload[offset] | (payload[offset + 1] << 8);
+}
+
+uint16_t crc16Usb(const unsigned char *data, size_t size)
+{
+    uint16_t crc = 0xffff;
+    for (size_t index = 0; index < size; ++index) {
+        crc ^= data[index];
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc & 1) ? (crc >> 1) ^ 0xa001 : crc >> 1;
+    }
+    return crc ^ 0xffff;
+}
+
+// Selector 2 has one reply mailbox. Hold the same lock for writes and request/reply pairs.
+int sendMeetSe2Frame(int fd, uint16_t commandId, uint16_t sequence, std::optional<uint32_t> value)
+{
+    MeetSe2ExtensionPayload frame{0xaa, static_cast<uint8_t>(value ? 0x25 : 0x01), 0, 0, 12, 0, 0, 0, 0x0a, 0x02};
+    writeLe16(frame, 2, sequence);
+    writeLe16(frame, 10, commandId);
+    writeLe16(frame, 6, crc16Usb(frame.data(), 12));
+    if (value) {
+        writeLe16(frame, 12, 4);
+        writeLe16(frame, 16, *value & 0xffff);
+        writeLe16(frame, 18, *value >> 16);
+        writeLe16(frame, 14, crc16Usb(frame.data() + 12, 8));
+    }
+    return queryMeetSe2Extension(fd, UVC_SET_CUR, frame, 2) ? 0 : -errno;
+}
+
+std::optional<int> readMeetSe2WideAutoSleepSeconds(int fd)
+{
+    const uint16_t sequence = meetSe2FrameSequence++;
+    if (sendMeetSe2Frame(fd, kMeetSe2GetAutoSleep, sequence, std::nullopt) != 0)
+        return std::nullopt;
+
+    for (int attempt = 0; attempt < 6; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        MeetSe2ExtensionPayload reply{};
+        if (!queryMeetSe2Extension(fd, UVC_GET_CUR, reply, 2))
+            return std::nullopt;
+        if (reply[0] != 0xaa || reply[1] != 0x29 || readLe16(reply, 2) != sequence ||
+            readLe16(reply, 4) != 12 || reply[8] != 0x02 || reply[9] != 0x0a ||
+            readLe16(reply, 10) != kMeetSe2GetAutoSleep || readLe16(reply, 12) != 4)
+            continue;
+
+        const uint16_t headerCrc = readLe16(reply, 6);
+        const uint16_t dataCrc = readLe16(reply, 14);
+        writeLe16(reply, 6, 0);
+        writeLe16(reply, 14, 0);
+        if (headerCrc != crc16Usb(reply.data(), 12) || dataCrc != crc16Usb(reply.data() + 12, 8))
+            continue;
+
+        const uint32_t seconds = readLe16(reply, 16) | (uint32_t(readLe16(reply, 18)) << 16);
+        return seconds <= INT32_MAX ? static_cast<int>(seconds) : static_cast<int>(int64_t(seconds) - 0x100000000LL);
+    }
+    return std::nullopt;
 }
 
 V4l2Backend::MeetSe2Controls readMeetSe2Controls(int fd)
@@ -38,6 +112,12 @@ V4l2Backend::MeetSe2Controls readMeetSe2Controls(int fd)
         controls.noiseReduction = static_cast<V4l2Backend::MeetSe2NoiseReduction>(status[0x08]);
     if (status[0x19] <= 1)
         controls.audioAutoGain = status[0x19] != 0;
+    if (status[0x09] == 1 || status[0x09] == 3)
+        controls.sleeping = status[0x09] == 3;
+    const int timeout = readLe16(status, 0x0a);
+    controls.autoSleepSeconds = timeout < 0x8000 ? timeout : timeout - 0x10000;
+    if (status[0x10] <= 1)
+        controls.microphoneDuringSleep = status[0x10] != 0;
     const uint8_t distance = status[0x22] & 0x0f;
     if (distance <= static_cast<uint8_t>(V4l2Backend::MeetSe2RadioDistance::Far))
         controls.radioDistance = static_cast<V4l2Backend::MeetSe2RadioDistance>(distance);
@@ -112,6 +192,19 @@ int V4l2Backend::openDevice() const
 
 std::string V4l2Backend::findObsbotDevice(const std::string &meetSe2Port)
 {
+    return findCaptureDevice(!meetSe2Port.empty(), meetSe2Port);
+}
+
+std::string V4l2Backend::findMeetSe2Device(const std::string &requestedPath)
+{
+    if (requestedPath.empty())
+        return findCaptureDevice(true, {});
+    const auto port = meetSe2UsbPort(requestedPath);
+    return port.empty() ? std::string{} : findCaptureDevice(true, port);
+}
+
+std::string V4l2Backend::findCaptureDevice(bool meetSe2Only, const std::string &meetSe2Port)
+{
     DIR *dir = opendir("/dev");
     if (!dir)
         return {};
@@ -123,8 +216,11 @@ std::string V4l2Backend::findObsbotDevice(const std::string &meetSe2Port)
             continue;
 
         std::string path = "/dev/" + name;
-        if (!meetSe2Port.empty() && meetSe2UsbPort(path) != meetSe2Port)
-            continue;
+        if (meetSe2Only) {
+            const auto port = meetSe2UsbPort(path);
+            if (port.empty() || (!meetSe2Port.empty() && port != meetSe2Port))
+                continue;
+        }
         int fd = ::open(path.c_str(), O_RDWR | O_NONBLOCK);
         if (fd < 0)
             continue;
@@ -133,7 +229,7 @@ std::string V4l2Backend::findObsbotDevice(const std::string &meetSe2Port)
         if (ioctl(fd, VIDIOC_QUERYCAP, &cap) == 0) {
             std::string card(reinterpret_cast<const char *>(cap.card));
             bool isVideoCapture = (cap.device_caps & V4L2_CAP_VIDEO_CAPTURE) != 0;
-            if (card.find("OBSBOT") != std::string::npos && isVideoCapture) {
+            if (isVideoCapture && (meetSe2Only || card.find("OBSBOT") != std::string::npos)) {
                 ::close(fd);
                 closedir(dir);
                 return path;
@@ -193,6 +289,19 @@ V4l2Backend::MeetSe2Controls V4l2Backend::getMeetSe2Controls() const
     const auto controls = readMeetSe2Controls(fd);
     ::close(fd);
     return controls;
+}
+
+std::optional<int> V4l2Backend::getMeetSe2WideAutoSleepSeconds() const
+{
+    if (meetSe2UsbAddress(m_devicePath).empty())
+        return std::nullopt;
+    const int fd = openDevice();
+    if (fd < 0)
+        return std::nullopt;
+    const std::lock_guard<std::mutex> lock(meetSe2FramedMutex);
+    const auto seconds = readMeetSe2WideAutoSleepSeconds(fd);
+    ::close(fd);
+    return seconds;
 }
 
 int V4l2Backend::setMeetSe2HDR(bool enabled) const
@@ -285,12 +394,12 @@ int V4l2Backend::setMeetSe2NoiseReduction(MeetSe2NoiseReduction level) const
     const auto value = static_cast<uint8_t>(level);
     if (value > static_cast<uint8_t>(MeetSe2NoiseReduction::Strong))
         return -EINVAL;
-    return setMeetSe2MicrophoneControl(0x0a, value);
+    return setMeetSe2ByteControl(0x0a, value);
 }
 
 int V4l2Backend::setMeetSe2AudioAutoGain(bool enabled) const
 {
-    return setMeetSe2MicrophoneControl(0x17, static_cast<uint8_t>(enabled));
+    return setMeetSe2ByteControl(0x17, static_cast<uint8_t>(enabled));
 }
 
 int V4l2Backend::setMeetSe2RadioDistance(MeetSe2RadioDistance distance) const
@@ -298,15 +407,67 @@ int V4l2Backend::setMeetSe2RadioDistance(MeetSe2RadioDistance distance) const
     const auto value = static_cast<uint8_t>(distance);
     if (value > static_cast<uint8_t>(MeetSe2RadioDistance::Far))
         return -EINVAL;
-    return setMeetSe2MicrophoneControl(0x1b, value);
+    return setMeetSe2ByteControl(0x1b, value);
 }
 
 int V4l2Backend::setMeetSe2MicrophoneEnabled(bool enabled) const
 {
-    return setMeetSe2MicrophoneControl(0x1c, static_cast<uint8_t>(enabled));
+    return setMeetSe2ByteControl(0x1c, static_cast<uint8_t>(enabled));
 }
 
-int V4l2Backend::setMeetSe2MicrophoneControl(uint8_t opcode, uint8_t value) const
+int V4l2Backend::setMeetSe2Sleeping(bool sleeping) const
+{
+    if (meetSe2UsbAddress(m_devicePath).empty())
+        return -ENODEV;
+    const int fd = openDevice();
+    if (fd < 0)
+        return -errno;
+
+    const std::lock_guard<std::mutex> lock(meetSe2FramedMutex);
+    const int result = sendMeetSe2Frame(fd, kMeetSe2SetSleeping, meetSe2FrameSequence++, uint32_t(sleeping));
+    ::close(fd);
+    return result;
+}
+
+int V4l2Backend::setMeetSe2AutoSleepSeconds(int seconds, bool wideTimer) const
+{
+    const int limit = wideTimer ? kMeetSe2AutoSleepLimit : kMeetSe2LegacyAutoSleepLimit;
+    if (seconds < -limit || seconds > limit)
+        return -EINVAL;
+    if (meetSe2UsbAddress(m_devicePath).empty())
+        return -ENODEV;
+    const int fd = openDevice();
+    if (fd < 0)
+        return -errno;
+
+    int result;
+    if (wideTimer) {
+        const std::lock_guard<std::mutex> lock(meetSe2FramedMutex);
+        result = sendMeetSe2Frame(fd, kMeetSe2SetAutoSleep, meetSe2FrameSequence++, static_cast<uint32_t>(seconds));
+        if (result == 0) {
+            result = -EIO;
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                if (readMeetSe2WideAutoSleepSeconds(fd) == seconds) {
+                    result = 0;
+                    break;
+                }
+            }
+        }
+    } else {
+        MeetSe2ExtensionPayload command{0x0b, 2};
+        writeLe16(command, 2, static_cast<uint16_t>(seconds));
+        result = queryMeetSe2Extension(fd, UVC_SET_CUR, command) ? 0 : -errno;
+    }
+    ::close(fd);
+    return result;
+}
+
+int V4l2Backend::setMeetSe2MicrophoneDuringSleep(bool enabled) const
+{
+    return setMeetSe2ByteControl(0x13, static_cast<uint8_t>(enabled));
+}
+
+int V4l2Backend::setMeetSe2ByteControl(uint8_t opcode, uint8_t value) const
 {
     if (meetSe2UsbAddress(m_devicePath).empty())
         return -ENODEV;

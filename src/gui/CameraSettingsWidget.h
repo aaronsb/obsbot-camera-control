@@ -13,6 +13,7 @@
 
 class QDoubleSpinBox;
 class QFormLayout;
+class QPushButton;
 class QSpinBox;
 
 /**
@@ -160,6 +161,15 @@ private:
     QComboBox *m_radioDistanceCombo;
     QCheckBox *m_microphoneAutoGainCheckBox;
     QCheckBox *m_disableMicrophoneCheckBox;
+    QGroupBox *m_sleepGroupBox;
+    QPushButton *m_sleepButton;
+    QCheckBox *m_autoSleepCheckBox;
+    QWidget *m_autoSleepTimeout;
+    QSpinBox *m_autoSleepHours;
+    QSpinBox *m_autoSleepMinutes;
+    QSpinBox *m_autoSleepSeconds;
+    int m_autoSleepTimeoutLimit = V4l2Backend::kMeetSe2LegacyAutoSleepLimit;
+    QCheckBox *m_sleepMicrophoneCheckBox;
     QWidget *m_v4l2ImageControls;
     QFormLayout *m_v4l2ImageLayout;
     QComboBox *m_exposureModeCombo;
@@ -182,6 +192,9 @@ private:
     void updateWhiteBalanceKelvinLabel(int value);
     void updateV4l2ImageControls(const CameraController::CameraState &state);
     void updateMicrophoneControls(const CameraController::CameraState &state);
+    void updateSleepControls(const CameraController::CameraState &state);
+    int autoSleepTimeoutSeconds() const;
+    void setAutoSleepTimeoutSeconds(int seconds);
 
     QGroupBox *m_advancedGroupBox;
 };

@@ -29,6 +29,7 @@ public:
     std::string devicePath() const { return m_devicePath; }
 
     static std::string findObsbotDevice(const std::string &meetSe2Port = {});
+    static std::string findMeetSe2Device(const std::string &requestedPath = {});
     static std::string meetSe2UsbPort(const std::string &devicePath);
     static std::string meetSe2UsbAddress(const std::string &devicePath);
     std::string cardName() const;
@@ -124,9 +125,15 @@ public:
         std::optional<bool> audioAutoGain;
         std::optional<MeetSe2RadioDistance> radioDistance;
         std::optional<bool> microphoneEnabled;
+        std::optional<bool> sleeping;
+        std::optional<int> autoSleepSeconds;
+        std::optional<bool> microphoneDuringSleep;
     };
 
     MeetSe2Controls getMeetSe2Controls() const;
+    static constexpr int kMeetSe2LegacyAutoSleepLimit = 32767;
+    static constexpr int kMeetSe2AutoSleepLimit = 65535;
+    std::optional<int> getMeetSe2WideAutoSleepSeconds() const;
     int setMeetSe2HDR(bool enabled) const;
     int setMeetSe2AutoFraming(std::optional<MeetSe2FramingMode> mode) const;
     int updateMeetSe2Gestures(const MeetSe2GestureChange &change, MeetSe2GestureSettings &requested) const;
@@ -134,12 +141,16 @@ public:
     int setMeetSe2AudioAutoGain(bool enabled) const;
     int setMeetSe2RadioDistance(MeetSe2RadioDistance distance) const;
     int setMeetSe2MicrophoneEnabled(bool enabled) const;
+    int setMeetSe2Sleeping(bool sleeping) const;
+    int setMeetSe2AutoSleepSeconds(int seconds, bool wideTimer) const;
+    int setMeetSe2MicrophoneDuringSleep(bool enabled) const;
 
 private:
     bool m_configured = false;
     std::string m_devicePath;
     int openDevice() const;
-    int setMeetSe2MicrophoneControl(uint8_t opcode, uint8_t value) const;
+    static std::string findCaptureDevice(bool meetSe2Only, const std::string &meetSe2Port);
+    int setMeetSe2ByteControl(uint8_t opcode, uint8_t value) const;
     bool queryWhiteBalanceChannels(unsigned long request, WhiteBalanceChannels &channels) const;
 };
 

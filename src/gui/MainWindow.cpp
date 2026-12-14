@@ -1708,6 +1708,9 @@ void MainWindow::populateCameraSelector()
 
     if (!m_cameraSelectorCombo) return;
 
+    const auto activePath = m_controller->getVideoDevicePath();
+    const auto selectedPath = activePath.isEmpty()
+        ? m_cameraSelectorCombo->currentData().toString() : activePath;
     m_cameraSelectorCombo->blockSignals(true);
     m_cameraSelectorCombo->clear();
 
@@ -1716,7 +1719,10 @@ void MainWindow::populateCameraSelector()
         m_cameraSelectorCombo->setEnabled(false);
     } else {
         for (const auto &cam : std::as_const(m_detectedCameras))
-            m_cameraSelectorCombo->addItem(cam.label);
+            m_cameraSelectorCombo->addItem(cam.label, cam.devicePath);
+        const int selectedIndex = m_cameraSelectorCombo->findData(selectedPath);
+        if (selectedIndex >= 0)
+            m_cameraSelectorCombo->setCurrentIndex(selectedIndex);
         m_cameraSelectorCombo->setEnabled(!m_meetSe2MicrophoneRestarting);
     }
     m_cameraSelectorCombo->blockSignals(false);
@@ -1744,8 +1750,8 @@ void MainWindow::onCameraSelectorChanged(int index)
     static constexpr int kCameraSwitchDelayMs = 300;
 
     const QString devicePath = cam.devicePath;
-    m_isCameraSwitch = true;
     m_controller->disconnectFromCamera();
+    m_isCameraSwitch = true;
     QTimer::singleShot(kCameraSwitchDelayMs, this, [this, devicePath]() {
         m_controller->connectToCamera(devicePath);
     });

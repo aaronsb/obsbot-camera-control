@@ -164,6 +164,8 @@ The app rotates Meet SE 2 preview and snapshot images upright when the camera is
 
 In **Camera Image → Image Controls**, switch **Exposure** to **Manual** to adjust **Shutter** in milliseconds. Use **Anti-flicker** to match the lighting’s power frequency. The app shows the modes and frequencies the Linux driver advertises.
 
+In **Camera Image → Sleep**, use **Sleep Camera** or **Wake Camera** to switch between live video and the camera's sleep image. Set **Auto Sleep** in hours, minutes and seconds, up to **18 h 12 min 15 s** with the 32-bit timer. You can edit the duration while Auto Sleep is off. The camera can sleep sooner when a video stream closes. **Keep microphone active during sleep** controls whether the built-in microphone supplies audio in sleep mode while USB audio is enabled.
+
 The Arch package installs a camera-specific udev rule for the active desktop user. For a local build, install the rule if the app reports that it needs USB access, then reconnect the camera.
 
 ```bash
@@ -181,7 +183,7 @@ cmake --build build --target obsbot-meet-se2
 install -Dm755 build/obsbot-meet-se2.so "${XDG_CONFIG_HOME:-$HOME/.config}/obs-studio/plugins/obsbot-meet-se2/bin/64bit/obsbot-meet-se2.so"
 ```
 
-Stop the app's preview before opening the source in OBS. In OBS, add **OBSBOT Meet SE 2 (USB)**, select the capture mode, and set the OBS project frame rate to match for high-rate output. The source captures video. Add the webcam microphone separately as an audio input. Hiding the source releases the USB stream when it is no longer visible in any view. [OBS plugin installation guide](https://obsproject.com/kb/plugins-guide)
+In OBS, add **OBSBOT Meet SE 2 (USB)**, select the capture mode, and set the OBS project frame rate to match for high-rate output. Add the webcam microphone separately as an audio input. If the camera is busy or disconnects while the source is visible, OBS retries on the same USB port and resumes the selected mode once the camera is available. Close the app’s preview to release the camera if it is busy. Hiding the source in all views releases the stream and stops retries. [OBS plugin installation guide](https://obsproject.com/kb/plugins-guide)
 
 ### Virtual Camera
 - Packages ship the systemd unit and modprobe configuration needed for a virtual camera, but they are **not** enabled automatically.

@@ -5,6 +5,7 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStringList>
@@ -286,6 +287,60 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
             updateMicrophoneControls(m_controller->getCurrentState());
     });
 
+    m_sleepGroupBox = new QGroupBox(tr("Sleep"), this);
+    auto *sleepLayout = new QFormLayout(m_sleepGroupBox);
+    m_sleepButton = new QPushButton(tr("Sleep Camera"), m_sleepGroupBox);
+    sleepLayout->addRow(m_sleepButton);
+
+    m_autoSleepCheckBox = new QCheckBox(tr("Auto Sleep"), m_sleepGroupBox);
+    m_autoSleepTimeout = new QWidget(m_sleepGroupBox);
+    auto *timeoutLayout = new QHBoxLayout(m_autoSleepTimeout);
+    timeoutLayout->setContentsMargins(0, 0, 0, 0);
+    m_autoSleepHours = new QSpinBox(m_autoSleepTimeout);
+    m_autoSleepMinutes = new QSpinBox(m_autoSleepTimeout);
+    m_autoSleepSeconds = new QSpinBox(m_autoSleepTimeout);
+    m_autoSleepHours->setSuffix(tr(" h"));
+    m_autoSleepMinutes->setSuffix(tr(" min"));
+    m_autoSleepSeconds->setSuffix(tr(" s"));
+    m_autoSleepHours->setAccessibleName(tr("Auto Sleep hours"));
+    m_autoSleepMinutes->setAccessibleName(tr("Auto Sleep minutes"));
+    m_autoSleepSeconds->setAccessibleName(tr("Auto Sleep seconds"));
+    for (auto *field : {m_autoSleepHours, m_autoSleepMinutes, m_autoSleepSeconds}) {
+        field->setKeyboardTracking(false);
+        timeoutLayout->addWidget(field);
+    }
+    timeoutLayout->addStretch();
+    setAutoSleepTimeoutSeconds(120);
+    sleepLayout->addRow(m_autoSleepCheckBox, m_autoSleepTimeout);
+
+    m_sleepMicrophoneCheckBox = new QCheckBox(tr("Keep microphone active during sleep"), m_sleepGroupBox);
+    sleepLayout->addRow(m_sleepMicrophoneCheckBox);
+    layout->addWidget(m_sleepGroupBox);
+    m_sleepGroupBox->hide();
+
+    connect(m_sleepButton, &QPushButton::clicked, this, [this]() {
+        const auto state = m_controller->getCurrentState();
+        if (state.meetSe2Sleeping && m_controller->setMeetSe2Sleeping(!*state.meetSe2Sleeping))
+            m_sleepButton->setEnabled(false);
+    });
+    connect(m_autoSleepCheckBox, &QCheckBox::clicked, this, [this](bool enabled) {
+        const int seconds = autoSleepTimeoutSeconds();
+        if (!m_controller->setMeetSe2AutoSleepSeconds(enabled ? seconds : -seconds))
+            updateSleepControls(m_controller->getCurrentState());
+    });
+    const auto updateTimeout = [this]() {
+        const int seconds = qBound(1, autoSleepTimeoutSeconds(), m_autoSleepTimeoutLimit);
+        setAutoSleepTimeoutSeconds(seconds);
+        if (!m_controller->setMeetSe2AutoSleepSeconds(m_autoSleepCheckBox->isChecked() ? seconds : -seconds))
+            updateSleepControls(m_controller->getCurrentState());
+    };
+    for (auto *field : {m_autoSleepHours, m_autoSleepMinutes, m_autoSleepSeconds})
+        connect(field, &QSpinBox::valueChanged, this, updateTimeout);
+    connect(m_sleepMicrophoneCheckBox, &QCheckBox::clicked, this, [this](bool enabled) {
+        if (!m_controller->setMeetSe2MicrophoneDuringSleep(enabled))
+            updateSleepControls(m_controller->getCurrentState());
+    });
+
     layout->addStretch();
 }
 
@@ -440,6 +495,7 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
     applyControlRanges();
     updateV4l2ImageControls(state);
     updateMicrophoneControls(state);
+    updateSleepControls(state);
 
     // Only update if state differs, not user-initiated, command timer expired, and not settling
     bool commandInFlight = m_commandTimer->isActive();
@@ -593,6 +649,7 @@ void CameraSettingsWidget::updateWhiteBalanceControls(int mode)
 void CameraSettingsWidget::refreshV4l2ImageControls()
 {
     m_microphoneGroupBox->hide();
+    m_sleepGroupBox->hide();
     const QSignalBlocker exposureBlocker(m_exposureModeCombo);
     const QSignalBlocker shutterBlocker(m_shutterTimeSpinBox);
     const QSignalBlocker frequencyBlocker(m_powerLineFrequencyCombo);
@@ -724,6 +781,67 @@ void CameraSettingsWidget::updateMicrophoneControls(const CameraController::Came
         m_radioDistanceCombo->setCurrentIndex(m_radioDistanceCombo->findData(static_cast<int>(*state.meetSe2RadioDistance)));
     if (hasMicrophoneEnabled)
         m_disableMicrophoneCheckBox->setChecked(!*state.meetSe2MicrophoneEnabled);
+}
+
+int CameraSettingsWidget::autoSleepTimeoutSeconds() const
+{
+    return m_autoSleepHours->value() * 3600 + m_autoSleepMinutes->value() * 60 + m_autoSleepSeconds->value();
+}
+
+void CameraSettingsWidget::setAutoSleepTimeoutSeconds(int timeout)
+{
+    const int hours = timeout / 3600;
+    const int minutes = (timeout % 3600) / 60;
+    const int seconds = timeout % 60;
+    const int maxHours = m_autoSleepTimeoutLimit / 3600;
+    const int maxMinutes = (m_autoSleepTimeoutLimit % 3600) / 60;
+    const bool lastHour = hours == maxHours;
+    const bool lastMinute = lastHour && minutes == maxMinutes;
+
+    const QSignalBlocker hoursBlocker(m_autoSleepHours);
+    const QSignalBlocker minutesBlocker(m_autoSleepMinutes);
+    const QSignalBlocker secondsBlocker(m_autoSleepSeconds);
+    m_autoSleepHours->setRange(0, maxHours);
+    m_autoSleepMinutes->setRange(0, lastHour ? maxMinutes : 59);
+    m_autoSleepSeconds->setRange(hours == 0 && minutes == 0 ? 1 : 0,
+                                 lastMinute ? m_autoSleepTimeoutLimit % 60 : 59);
+    m_autoSleepHours->setValue(hours);
+    m_autoSleepMinutes->setValue(minutes);
+    m_autoSleepSeconds->setValue(seconds);
+}
+
+void CameraSettingsWidget::updateSleepControls(const CameraController::CameraState &state)
+{
+    const bool hasSleep = state.meetSe2Sleeping.has_value();
+    const bool hasTimer = state.meetSe2AutoSleepSeconds.has_value();
+    const bool hasMicrophone = state.meetSe2MicrophoneDuringSleep.has_value();
+    m_sleepGroupBox->setVisible(hasSleep || hasTimer || hasMicrophone);
+    m_sleepButton->setVisible(hasSleep);
+    m_sleepButton->setEnabled(hasSleep);
+    m_sleepButton->setText(state.meetSe2Sleeping.value_or(false) ? tr("Wake Camera") : tr("Sleep Camera"));
+
+    m_autoSleepCheckBox->setVisible(hasTimer);
+    m_autoSleepTimeout->setVisible(hasTimer);
+    if (hasTimer) {
+        const int stored = *state.meetSe2AutoSleepSeconds;
+        const qint64 magnitude = stored == 0 ? 120 : qAbs(qint64(stored));
+        const int limit = state.meetSe2AutoSleepLimit;
+        const int seconds = static_cast<int>(qMin<qint64>(magnitude, limit));
+        if (m_autoSleepTimeoutLimit != limit || autoSleepTimeoutSeconds() != seconds) {
+            m_autoSleepTimeoutLimit = limit;
+            setAutoSleepTimeoutSeconds(seconds);
+        }
+        m_autoSleepTimeout->setToolTip(magnitude > limit
+            ? tr("The camera reports %1 seconds. The editor can set up to %2 seconds.").arg(magnitude).arg(limit)
+            : tr("The camera can go to sleep sooner when a video stream closes."));
+        const QSignalBlocker autoSleepBlocker(m_autoSleepCheckBox);
+        m_autoSleepCheckBox->setChecked(stored > 0);
+    }
+
+    m_sleepMicrophoneCheckBox->setVisible(hasMicrophone);
+    m_sleepMicrophoneCheckBox->setEnabled(state.meetSe2MicrophoneEnabled == true);
+    const QSignalBlocker microphoneBlocker(m_sleepMicrophoneCheckBox);
+    m_sleepMicrophoneCheckBox->setChecked(state.meetSe2MicrophoneDuringSleep.value_or(false));
 }
 
 void CameraSettingsWidget::setV4l2Mode(bool v4l2Only, bool hdrSupported)

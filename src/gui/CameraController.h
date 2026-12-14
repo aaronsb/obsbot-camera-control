@@ -48,6 +48,10 @@ public:
         std::optional<bool> meetSe2AudioAutoGain;
         std::optional<V4l2Backend::MeetSe2RadioDistance> meetSe2RadioDistance;
         std::optional<bool> meetSe2MicrophoneEnabled;
+        std::optional<bool> meetSe2Sleeping;
+        std::optional<int> meetSe2AutoSleepSeconds;
+        int meetSe2AutoSleepLimit = V4l2Backend::kMeetSe2LegacyAutoSleepLimit;
+        std::optional<bool> meetSe2MicrophoneDuringSleep;
 
         // PTZ
         double pan;
@@ -135,6 +139,9 @@ public:
     bool setMeetSe2AudioAutoGain(bool enabled);
     bool setMeetSe2RadioDistance(V4l2Backend::MeetSe2RadioDistance distance);
     bool setMeetSe2MicrophoneEnabled(bool enabled);
+    bool setMeetSe2Sleeping(bool sleeping);
+    bool setMeetSe2AutoSleepSeconds(int seconds);
+    bool setMeetSe2MicrophoneDuringSleep(bool enabled);
 
     // PTZ controls
     bool setPanTilt(double pan, double tilt);
@@ -239,6 +246,7 @@ private:
     V4l2Backend m_v4l2;
     QTimer *m_v4l2ScanTimer = nullptr;
     QTimer *m_sdkGraceTimer = nullptr;  // Waits for async SDK detection before V4L2 fallback
+    bool m_sdkDiscoveryStarted = false;
     bool m_sdkClosed = false;           // Devices::close() has run; the SDK is gone for this process
     int m_sdkGraceElapsedMs = 0;
     QString m_v4l2DevicePath;
@@ -268,6 +276,7 @@ private:
     std::shared_ptr<Device> pickSdkDevice(const std::list<std::shared_ptr<Device>> &list) const;
     void connectSdkDevice(const std::shared_ptr<Device> &dev);
     void startSdkGraceThenFallback();
+    bool tryConnectMeetSe2();
     void closeSdk();
     void tryV4l2Fallback();
     void pollMeetSe2MicrophoneRestart();

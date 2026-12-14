@@ -61,6 +61,12 @@ The library is a unified control interface for the entire OBSBOT product line â€
 
 For controlling a USB webcam, the SDK's job reduces to: write structured commands to UVC Extension Unit selectors and read status back. Everything else is overhead from the multi-product design.
 
+### SDK usage in this application
+
+The GUI and CLI link against `libdev.so`. Comparing the built binaries' undefined dynamic symbols against the 571 distinct exported `Device` and `Devices` method signatures gives 37 references in `obsbot-gui` and 38 in `obsbot-cli`, with 38 distinct across both (about 6.7%). The CLI links the same camera controller as the GUI, so the count includes methods shared through that controller. These numbers measure linked references. Actual calls depend on the camera and the options used.
+
+For SDK-recognized cameras, the application uses the SDK for discovery, device identification, status, tracking, PTZ, focus, exposure-related controls, image adjustments and some audio settings. When Linux already exposes the Meet SE 2 capture device, the GUI and CLI identify it by USB ID `3564:ff09` and open it directly. On that path, Meet SE 2 capture and controls use standard V4L2, UVC extension units and direct USB for high frame rates. Those controls include the framed 32-bit sleep timer. The GUI and CLI still link `libdev.so` for the other camera models. The optional direct OBS source links no OBSBOT SDK library.
+
 ## USB Work Modes
 
 The binary references these camera USB modes, switchable via the SDK:

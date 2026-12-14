@@ -87,17 +87,19 @@ The optional native OBS source uses the same direct USB reader. An isolated libo
 
 Releasing each source restored standard 1080p60 V4L2 capture. With the OBS project set to 100 fps, its filter received about 100 fps even with a 720p120 or 720p150 camera source. These figures measure the source in OBS. The generic virtual-camera output uses a different path. A simulated output device verified YUYV byte order, odd-width padding, negotiated format checks, rate changes and bounded queuing. The running kernel lacked the v4l2loopback module for a live loopback test.
 
+The direct OBS source retries while visible and keeps the selected physical USB port. An isolated libobs test held the V4L2 capture interface open and released it after the OBS source started. OBS received video about 3.8 seconds after release. Toggling the microphone in both directions also triggered two real USB restarts. The same OBS source resumed 1080p100 about 1.7 and 2.3 seconds after Linux saw the camera return. Frame timestamps stayed increasing, and the original microphone setting was restored. Hiding the source stopped retries and returned the interface to V4L2. A separate test destroyed a source while its selected port was missing and confirmed that it left the available camera free.
+
 ## Vendor Extension Unit
 
 The VideoControl interface exposes Extension Unit 2 with GUID `9a1e7291-6843-4683-6d92-39bc7906ee49`. Its descriptor advertises selectors `0x01` through `0x07` with the control bitmap `7f 00`. Read-only Linux `UVCIOC_CTRL_QUERY` tests returned `GET_LEN=60` and `GET_INFO=0x03` for all seven selectors, indicating advertised GET and SET support. The corresponding raw USB requests address `wIndex=0x0200` and `wValue=selector << 8`. Use `UVCIOC_CTRL_QUERY` on the V4L2 capture node for future vendor control tests so the video streaming interface can stay with the Linux driver. [Linux UVC Extension Unit API](https://docs.kernel.org/userspace-api/media/drivers/uvcvideo.html)
 
 | Selector | Observed traffic or queries | Status |
 |---|---|---|
-| `0x02` | Framed 60-byte writes, plus reads | Header layout and CRC verified against 100 outbound captures. Command meanings still require action-specific captures. |
-| `0x06` | 60-byte status reads and unframed 60-byte writes | HDR and AI auto-framing writes and readback were verified on Linux. Across 16 saved control traces, `12 01 01` occurred 14 times in seven recordings for different tasks. Its function remains unknown. |
+| `0x02` | Framed 60-byte writes, plus reads | Header layout and CRC verified against 100 outbound captures. Also used for manual sleep/wake and the 32-bit Auto Sleep getter and setter. |
+| `0x06` | 60-byte status reads and unframed 60-byte writes | Used for HDR, AI auto-framing, auto-sleep timing and microphone controls. The bundled SDK maps `12 01 value` to `cameraSetDisableSleepWithoutStreamU`. See the timing test below for observed firmware behavior. |
 | `0x01`, `0x03`–`0x05`, `0x07` | Linux length and capability queries | No Meet SE 2 feature mapping verified. |
 
-All 100 framed writes on selector `0x02` in this capture had the following header. This is a specification for the observed header-only form.
+The initial 100 framed writes on selector `0x02` had the following header. This table describes the header-only form.
 
 | Byte offset | Field | Value or encoding |
 |---|---|---|
@@ -110,6 +112,77 @@ All 100 framed writes on selector `0x02` in this capture had the following heade
 | 12–59 | Bytes beyond the declared header | Varied between repeated requests. No meaning established. |
 
 Calculate the header CRC over bytes 0–11 with offsets 6–7 zeroed. CRC-16/USB uses reflected polynomial `0xa001`, initial value `0xffff` and final XOR `0xffff`. For example, the observed header `aa 01 39 00 0c 00 36 9a 0a 02 02 ab` has CRC `0x9a36`. The checksum match validates framing. Attribute a new command with a controlled state change and readback before adding it to the GUI. [Related-model protocol reference](https://github.com/ananthb/libobsbot)
+
+### Sleep and wake
+
+OBSBOT Center on firmware `v1.3.10.1` sent manual sleep and wake through Extension Unit 2, selector 2, with the 60-byte `SET_CUR` setup packet `21 01 00 02 00 02 3c 00`.
+
+| Offset | Encoding |
+|---|---|
+| 0–5 | `aa 25`, sequence number (LE16), header length `0c 00` |
+| 6–7 | CRC-16/USB over bytes 0–11 with the CRC field zeroed, stored LE16 |
+| 8–11 | `0a 02 c2 a0` for both actions |
+| 12–13 | Argument length `04 00` |
+| 14–15 | CRC-16/USB over bytes 12–19 with the CRC field zeroed, stored LE16 |
+| 16–19 | LE32 value `1` for Sleep, `0` for Wake |
+| 20–59 | Zero padding worked in Linux replay |
+
+The argument block is `04 00 bf fb 01 00 00 00` for Sleep and `04 00 be 07 00 00 00 00` for Wake. Selector 6 status byte `0x09` reports `01` when awake and `03` when asleep. The USB address stayed the same and status remained readable in both states. Linux replay during 1080p30 capture measured 60 distinct downsampled images across two seconds while awake, one repeated image across two seconds while asleep, and 60 distinct images again after wake. The camera continued streaming the replacement image while asleep. Sleep and wake also succeeded during direct 1080p100 capture without releasing the USB stream.
+
+### Auto Sleep timer
+
+Send the same 60-byte selector 6 `SET_CUR` used by HDR with opcode `0x0b`, argument length `0x02`, and signed LE16 seconds. Zero-fill bytes 4–59. Selector 6 status bytes `0x0a`–`0x0b` report the signed value. OBSBOT Center negated the selected timeout to disable its timer and restored the positive value to re-enable it.
+
+| Setting | Prefix | Status bytes |
+|---|---|---|
+| 15 seconds | `0b 02 0f 00` | `0f 00` |
+| 30 seconds | `0b 02 1e 00` | `1e 00` |
+| 45 seconds | `0b 02 2d 00` | `2d 00` |
+| 1 minute | `0b 02 3c 00` | `3c 00` |
+| 2 minutes | `0b 02 78 00` | `78 00` |
+| 10 minutes | `0b 02 58 02` | `58 02` |
+| Disable the 2-minute timer | `0b 02 88 ff` | `88 ff` |
+
+Linux readback confirmed both enabled and disabled values. After a standard V4L2 stream stopped, sleep began about 5.3 seconds later with either a 30- or 120-second setting. With the timer disabled, the camera stayed awake for the 12-second idle check. In a continuous standard stream the camera stayed awake for a 34-second check with the 30-second setting. Repeating the stream-stop test with both values of the SDK's `cameraSetDisableSleepWithoutStreamU` command gave the same 5.3-second result on this firmware. The stored timeout and the delay after stopping a stream need separate measurements.
+
+The protocol accepted and returned 15, 37, 45, 60, 61, 90, 150, 299, 300, 450, 599, 601 and 900 seconds without rounding. The negative values −37 and −450 also survived readback, and a second V4L2 handle read the stored 37 seconds. In timed tests with 15 and 37 seconds selected, the camera stayed awake through 18 and 40 seconds of continuous streaming, respectively, then slept about 5.3 seconds after each stream closed.
+
+In a separate Linux test with preview left off, the user timed 15, 30, 45 and 60 seconds and saw the camera LED turn off within about two seconds of the selected interval. This tests idle countdown behavior separately from closing an active stream.
+
+The bundled SDK declares `cameraSetSuspendTimeU` with a 32-bit argument and documents a range of −65,535 to 65,535 seconds. Both bundled Linux SDK versions copy only the low 16 bits into the two-byte argument. On the Meet SE 2, selector 6 stored sample values from 1 to 32,767 exactly, as well as 0 and negative values down to −32,768. Increasing the argument length to four bytes kept only the low 16 bits, as independently verified through the getter below. [Bundled SDK declaration](../sdk/include/dev/dev.hpp)
+
+#### 32-bit Auto Sleep command
+
+The bundled SDK binaries also export `cameraSetAutoSleepTimeR(unsigned int)` and `cameraGetAutoSleepTimeR(unsigned int &)`. The Meet SE 2 accepted their framed commands through Extension Unit 2, selector 2, using the same 60-byte transfer as manual sleep/wake. The four bytes in the argument and reply preserve signed timer values on this firmware.
+
+| Operation | Header flag at byte 1 | Command bytes at offsets 8–11 | Argument or reply |
+|---|---|---|---|
+| Get timer | `01` | `0a 02 82 a1` | No argument. Read the matching selector 2 `GET_CUR` reply. |
+| Set timer | `25` | `0a 02 c2 a1` | Argument length `04 00`, argument CRC (LE16), signed LE32 seconds |
+| Get timer reply | `29` in the captured reply | `02 0a 82 a1` | Argument length `04 00`, argument CRC (LE16), signed LE32 seconds |
+
+Use a 12-byte header and the same sequence and CRC-16/USB rules as the Sleep command. For the setter and Get reply, offsets 12–19 contain the argument block. The CRC covers all eight bytes with offsets 14–15 zeroed. The reply header length is 12 even when an argument follows. Verify the reply command, sequence and both CRCs before accepting the timer value.
+
+| Framed setter value and matching framed readback | Selector 6 status at offsets `0x0a`–`0x0b`, interpreted as signed LE16 |
+|---:|---:|
+| 32,767 | 32,767 |
+| 32,768 | −32,768 |
+| 65,535 | −1 |
+| 65,536 | 0 |
+| 65,537 | 1 |
+| −65,535 | 1 |
+| −65,536 | 0 |
+| −65,537 | −1 |
+
+The separate command stored the full documented range at the tested boundaries and accepted the sample values immediately outside it. With preview already off, the framed value 5 put the camera to sleep in 7.1 seconds by device status and 7.32 seconds in the user's LED check. The framed value −65,531 kept the camera awake through a 30-second check, although selector 6 also reported 5 for this value. The test restores the initial sleep state after the observation window. If the camera began asleep, its LED can turn off during that cleanup step. The maximum interval the firmware will actually count down remains unmeasured.
+
+The Linux GUI probes the framed getter at connection time. With framed support, it uses the framed setter and getter and caps entries at the documented 65,535 seconds (18 h 12 min 15 s). It uses the signed 16-bit timer and a 32,767-second limit when the framed getter is unavailable. The hours, minutes and seconds fields adjust their limits to keep the total within the supported range. Switching Auto Sleep off stores the negative duration so it can be restored when the timer is enabled again.
+
+### Microphone during sleep
+
+Selector 6 accepts `13 01 01` to keep the microphone active during sleep and `13 01 00` to stop it during sleep. Zero-fill the rest of the 60-byte payload. Status byte `0x10` reports `00` or `01`. The separate USB-audio enable flag in status byte `0x22` is unaffected.
+
+While the camera streamed the sleep image on Linux, direct ALSA capture returned stereo PCM and picked up a reference tone with the sleep microphone enabled. After switching it off, capture returned no PCM in five seconds. After waking the camera, ALSA supplied PCM again with the sleep microphone setting still off.
 
 ### Verified HDR control
 
@@ -318,13 +391,13 @@ These are gaps in this app's Meet SE 2 support. Some have standard Linux control
 
 | Feature | What is available today | What to test next |
 |---|---|---|
-| Sleep and wake, auto-sleep timer | OBSBOT Center offers sleep and timeout settings. The Linux app has no Meet SE 2 equivalent. | Capture manual sleep/wake and one timer change. Confirm that the device remains reachable for wake and whether the timer survives reconnect. Test sleep background uploads separately if needed. |
+| Sleep background | Linux supports Sleep, Wake, Auto Sleep, and the microphone setting during sleep. | Capture selection and upload separately if custom sleep backgrounds are needed. |
 | Camera-native orientation and mirroring | The app rotates portrait frames and can mirror the processed image. | Capture any explicit camera-side orientation or mirror setting offered in Center. Verify the camera-side change in a second capture app. |
 | Built-in microphone configuration | The Linux app exposes Noise Reduction, Auto Gain, Radio Distance and Disable Microphone. The fixed-speaker test confirmed a level change for each distance setting. | Measure pickup at known physical distances with a calibrated source. |
 | High-Resolution Mode | OBSBOT describes this separate mode as favoring higher resolutions at up to 60 fps in third-party apps. It was greyed out during the Windows test, so there is no attributed toggle trace. | Capture both positions when Center allows a toggle. Compare the USB descriptors and frame negotiation after reconnect. This toggle was unnecessary for the verified direct 1080p/100 negotiation. |
 | 1080p/100 in OBS and other webcam clients | The GUI captures the rate directly. The optional native OBS source also receives decoded frames through the shared direct USB capture path. Standard V4L2 enumeration still lists 60 fps for the physical node. | Measure the generic virtual output with a real v4l2loopback device, including receiver frame timestamps and duplicates. |
 
-Reviewing the saved captures and SDK headers found names for sleep, suspend timing and mirroring, but no write attributable to a deliberate change of these settings on this model. Native mirroring and the separate High-Resolution Mode still need an attributed command. The GUI rotation, rotation lock and horizontal mirror were checked against a synthetic four-color image.
+Native mirroring and the separate High-Resolution Mode still need an attributed command. The GUI rotation, rotation lock and horizontal mirror were checked against a synthetic four-color image.
 
 A separate OpenGL check rendered a 96 × 72 color pattern through each of the 16 Creative FX adjustments independently. Every adjustment changed the processed output, minimum saturation made all 6,912 pixels gray, and resetting the effects restored the baseline pixel for pixel. These adjustments operate on the host.
 

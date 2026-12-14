@@ -60,27 +60,29 @@ CameraController::~CameraController()
 
 void CameraController::closeSdk()
 {
-    if (m_sdkClosed) return;
+    if (!m_sdkDiscoveryStarted || m_sdkClosed)
+        return;
     Devices::get().close();
     m_sdkClosed = true;
 }
 
 void CameraController::connectToCamera()
 {
-    connectToCamera(QString());
+    connectToCamera(m_selectedDevicePath);
 }
 
 void CameraController::connectToCamera(const QString &devicePath)
 {
-    if (m_meetSe2MicrophoneRestart)
+    if (m_connected || m_meetSe2MicrophoneRestart)
         return;
     m_selectedDevicePath = devicePath;
+    if (tryConnectMeetSe2())
+        return;
 
     // Once the V4L2 fallback has closed the SDK it never reports a device again
     // in this process, so waiting for it would only delay the reconnect.
     if (m_sdkClosed) {
-        if (!m_connected)
-            tryV4l2Fallback();
+        tryV4l2Fallback();
         return;
     }
 
@@ -91,7 +93,8 @@ void CameraController::connectToCamera(const QString &devicePath)
             // Devices::close() can still deliver a pending event after the V4L2
             // fallback has taken the camera; the m_connected check drops it.
             QMetaObject::invokeMethod(this, [this]() {
-                if (m_connected) return;
+                if (m_connected || tryConnectMeetSe2())
+                    return;
                 auto dev = pickSdkDevice(Devices::get().getDevList());
                 if (dev) connectSdkDevice(dev);
             }, Qt::QueuedConnection);
@@ -106,6 +109,7 @@ void CameraController::connectToCamera(const QString &devicePath)
         }
     };
 
+    m_sdkDiscoveryStarted = true;
     Devices::get().setDevChangedCallback(onDevChanged, nullptr);
     Devices::get().setEnableMdnsScan(false);
 
@@ -120,6 +124,15 @@ void CameraController::connectToCamera(const QString &devicePath)
         // process and hides every SDK-only feature (AI tracking, HDR, etc.).
         startSdkGraceThenFallback();
     }
+}
+
+bool CameraController::tryConnectMeetSe2()
+{
+    const auto path = V4l2Backend::findMeetSe2Device(m_selectedDevicePath.toStdString());
+    if (path.empty())
+        return false;
+    connectV4l2(path);
+    return m_connected;
 }
 
 std::shared_ptr<Device> CameraController::pickSdkDevice(const std::list<std::shared_ptr<Device>> &list) const
@@ -168,6 +181,8 @@ void CameraController::startSdkGraceThenFallback()
                 m_sdkGraceElapsedMs = 0;
                 return;
             }
+            if (tryConnectMeetSe2())
+                return;
             if (auto dev = pickSdkDevice(Devices::get().getDevList())) {
                 m_sdkGraceTimer->stop();
                 connectSdkDevice(dev);
@@ -188,6 +203,9 @@ void CameraController::startSdkGraceThenFallback()
 
 void CameraController::tryV4l2Fallback()
 {
+    if (tryConnectMeetSe2())
+        return;
+
     auto path = V4l2Backend::findObsbotDevice();
     if (!path.empty()) {
         connectV4l2(path);
@@ -202,6 +220,8 @@ void CameraController::tryV4l2Fallback()
                 m_v4l2ScanTimer->stop();
                 return;
             }
+            if (tryConnectMeetSe2())
+                return;
             auto path = V4l2Backend::findObsbotDevice();
             if (path.empty()) return;
             m_v4l2ScanTimer->stop();
@@ -221,9 +241,15 @@ void CameraController::connectV4l2(const std::string &devicePath, bool initializ
     if (m_connected || !m_v4l2.open(devicePath))
         return;
 
-    // V4L2 owns the camera from here on. Closing the SDK is permanent for this
-    // process, so the SDK never takes the camera back mid-session.
-    closeSdk();
+    if (m_sdkGraceTimer)
+        m_sdkGraceTimer->stop();
+    if (m_v4l2ScanTimer)
+        m_v4l2ScanTimer->stop();
+    m_sdkGraceElapsedMs = 0;
+
+    // Keep SDK discovery available for other cameras when using the known direct path.
+    if (V4l2Backend::meetSe2UsbPort(devicePath).empty())
+        closeSdk();
 
     m_connected = true;
     m_v4l2Only = true;
@@ -252,6 +278,14 @@ void CameraController::connectV4l2(const std::string &devicePath, bool initializ
     m_currentState.meetSe2AudioAutoGain = controls.audioAutoGain;
     m_currentState.meetSe2RadioDistance = controls.radioDistance;
     m_currentState.meetSe2MicrophoneEnabled = controls.microphoneEnabled;
+    m_currentState.meetSe2Sleeping = controls.sleeping;
+    const auto wideTimer = controls.autoSleepSeconds ? m_v4l2.getMeetSe2WideAutoSleepSeconds() : std::nullopt;
+    m_currentState.meetSe2AutoSleepSeconds = wideTimer ? wideTimer : controls.autoSleepSeconds;
+    m_currentState.meetSe2AutoSleepLimit = wideTimer ? V4l2Backend::kMeetSe2AutoSleepLimit
+                                                   : V4l2Backend::kMeetSe2LegacyAutoSleepLimit;
+    m_cachedState.meetSe2AutoSleepSeconds = m_currentState.meetSe2AutoSleepSeconds;
+    m_cachedState.meetSe2AutoSleepLimit = m_currentState.meetSe2AutoSleepLimit;
+    m_currentState.meetSe2MicrophoneDuringSleep = controls.microphoneDuringSleep;
     m_currentState.meetSe2PortraitRotation = controls.portraitRotation.value_or(0);
     refreshV4l2ControlRanges();
     updateV4l2ImageState();
@@ -309,7 +343,8 @@ void CameraController::updateV4l2State()
 
     if (m_v4l2HdrSupported || m_v4l2AutoFramingSupported ||
         m_currentState.meetSe2NoiseReduction || m_currentState.meetSe2AudioAutoGain ||
-        m_currentState.meetSe2RadioDistance || m_currentState.meetSe2MicrophoneEnabled) {
+        m_currentState.meetSe2RadioDistance || m_currentState.meetSe2MicrophoneEnabled ||
+        m_currentState.meetSe2AutoSleepSeconds) {
         const auto controls = m_v4l2.getMeetSe2Controls();
         if (m_v4l2HdrSupported && controls.hdr)
             m_currentState.hdrEnabled = *controls.hdr;
@@ -345,6 +380,20 @@ void CameraController::updateV4l2State()
         if (controls.microphoneEnabled) {
             m_currentState.meetSe2MicrophoneEnabled = controls.microphoneEnabled;
             m_cachedState.meetSe2MicrophoneEnabled = controls.microphoneEnabled;
+        }
+        if (controls.sleeping) {
+            m_currentState.meetSe2Sleeping = controls.sleeping;
+            m_cachedState.meetSe2Sleeping = controls.sleeping;
+        }
+        const auto autoSleepSeconds = m_currentState.meetSe2AutoSleepLimit == V4l2Backend::kMeetSe2AutoSleepLimit
+            ? m_v4l2.getMeetSe2WideAutoSleepSeconds() : controls.autoSleepSeconds;
+        if (autoSleepSeconds) {
+            m_currentState.meetSe2AutoSleepSeconds = autoSleepSeconds;
+            m_cachedState.meetSe2AutoSleepSeconds = autoSleepSeconds;
+        }
+        if (controls.microphoneDuringSleep) {
+            m_currentState.meetSe2MicrophoneDuringSleep = controls.microphoneDuringSleep;
+            m_cachedState.meetSe2MicrophoneDuringSleep = controls.microphoneDuringSleep;
         }
     }
 
@@ -451,10 +500,16 @@ void CameraController::disconnectFromCamera()
             m_currentState.meetSe2AudioAutoGain.reset();
             m_currentState.meetSe2RadioDistance.reset();
             m_currentState.meetSe2MicrophoneEnabled.reset();
+            m_currentState.meetSe2Sleeping.reset();
+            m_currentState.meetSe2AutoSleepSeconds.reset();
+            m_currentState.meetSe2MicrophoneDuringSleep.reset();
             m_cachedState.meetSe2NoiseReduction.reset();
             m_cachedState.meetSe2AudioAutoGain.reset();
             m_cachedState.meetSe2RadioDistance.reset();
             m_cachedState.meetSe2MicrophoneEnabled.reset();
+            m_cachedState.meetSe2Sleeping.reset();
+            m_cachedState.meetSe2AutoSleepSeconds.reset();
+            m_cachedState.meetSe2MicrophoneDuringSleep.reset();
             m_meetSe2GestureSettle = QDeadlineTimer();
         } else {
             m_device.reset();
@@ -479,6 +534,8 @@ QString CameraController::getVideoDevicePath() const
 QMap<QString, QString> CameraController::getSerialsByDevicePath() const
 {
     QMap<QString, QString> result;
+    if (!m_sdkDiscoveryStarted || m_sdkClosed || m_v4l2Only)
+        return result;
     const auto dev_list = Devices::get().getDevList();
     for (const auto &dev : dev_list) {
         const QString path = QString::fromStdString(dev->videoDevPath());
@@ -754,6 +811,39 @@ bool CameraController::setMeetSe2RadioDistance(V4l2Backend::MeetSe2RadioDistance
     m_cachedState.meetSe2RadioDistance = distance;
     emit stateChanged(m_currentState);
     return true;
+}
+
+bool CameraController::setMeetSe2Sleeping(bool sleeping)
+{
+    if (!m_connected || !m_v4l2Only || !m_currentState.meetSe2Sleeping)
+        return false;
+    return executeCommand(sleeping ? tr("Put Webcam to Sleep") : tr("Wake Webcam"), [this, sleeping]() {
+        return m_v4l2.setMeetSe2Sleeping(sleeping);
+    });
+}
+
+bool CameraController::setMeetSe2AutoSleepSeconds(int seconds)
+{
+    if (!m_connected || !m_v4l2Only || !m_currentState.meetSe2AutoSleepSeconds)
+        return false;
+    const bool wideTimer = m_currentState.meetSe2AutoSleepLimit == V4l2Backend::kMeetSe2AutoSleepLimit;
+    const bool success = executeCommand(tr("Set Auto Sleep"), [this, seconds, wideTimer]() {
+        return m_v4l2.setMeetSe2AutoSleepSeconds(seconds, wideTimer);
+    });
+    updateV4l2State();
+    return success;
+}
+
+bool CameraController::setMeetSe2MicrophoneDuringSleep(bool enabled)
+{
+    if (!m_connected || !m_v4l2Only || !m_currentState.meetSe2MicrophoneDuringSleep ||
+        m_currentState.meetSe2MicrophoneEnabled != true)
+        return false;
+    const bool success = executeCommand(tr("Set Microphone During Sleep"), [this, enabled]() {
+        return m_v4l2.setMeetSe2MicrophoneDuringSleep(enabled);
+    });
+    updateV4l2State();
+    return success;
 }
 
 bool CameraController::setMeetSe2MicrophoneEnabled(bool enabled)

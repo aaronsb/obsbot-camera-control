@@ -127,13 +127,14 @@ set_target_properties(obsbot-cli PROPERTIES
 option(OBSBOT_BUILD_OBS_SOURCE "Build the Meet SE 2 direct USB source for OBS Studio" OFF)
 if(OBSBOT_BUILD_OBS_SOURCE)
     find_package(libobs CONFIG REQUIRED)
+    find_package(Threads REQUIRED)
     add_library(obsbot-meet-se2 MODULE
         src/obs/MeetSe2Source.cpp
         src/gui/MeetSe2Preview.cpp
         src/gui/V4l2Backend.cpp
     )
     target_include_directories(obsbot-meet-se2 PRIVATE src/gui src/common)
-    target_link_libraries(obsbot-meet-se2 PRIVATE OBS::libobs Qt6::Gui)
+    target_link_libraries(obsbot-meet-se2 PRIVATE OBS::libobs Qt6::Gui Threads::Threads)
     set_target_properties(obsbot-meet-se2 PROPERTIES PREFIX "")
 endif()
 

@@ -169,6 +169,7 @@ The build script automatically:
 ### System Tray
 - Click **X** button to minimize to tray (doesn't quit)
 - Click tray icon to show/hide window
+- Launching the GUI again brings the existing window forward, even when hidden in the tray.
 - Right-click tray icon for menu
 - Enable **"Start minimized to tray"** checkbox for startup behavior
 

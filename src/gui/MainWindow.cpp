@@ -188,14 +188,6 @@ MainWindow::MainWindow(QWidget *parent)
     // Load configuration
     loadConfiguration();
 
-    // Check if we should start minimized
-    if (m_controller->getConfig().getSettings().startMinimized) {
-        // Start hidden in tray
-        QTimer::singleShot(0, this, [this]() {
-            hide();
-        });
-    }
-
 #ifdef OBSBOT_DEBUG_GEOMETRY
     QTimer::singleShot(0, this, [this]() {
         qDebug() << "STARTUP: main window" << size() << "pos" << pos()
@@ -1722,6 +1714,13 @@ void MainWindow::onShowHideAction()
 
         hide();
     } else {
+        showAndActivate();
+    }
+}
+
+void MainWindow::showAndActivate()
+{
+    if (!isVisible()) {
         // ALWAYS reconnect to camera when restoring from tray
         m_controller->connectToCamera();
 
@@ -1731,11 +1730,12 @@ void MainWindow::onShowHideAction()
                 m_previewToggleButton->setChecked(true);
             });
         }
-
-        showNormal();
-        activateWindow();
-        raise();
     }
+
+    setWindowState(windowState() & ~Qt::WindowMinimized);
+    show();
+    raise();
+    activateWindow();
 }
 
 void MainWindow::onQuitAction()

@@ -32,6 +32,9 @@ static int runMeetSe2Cli(const string &path, Config &config, bool interactive)
         return 1;
     }
     cout << "OBSBOT Meet SE 2 (V4L2) at " << path << endl;
+    const auto version = camera.getCameraInfo().version;
+    if (!version.isEmpty())
+        cout << "Firmware version: " << version.toStdString() << endl;
     if (!interactive) {
         camera.applyConfigToCamera();
         return commandFailed ? 1 : 0;

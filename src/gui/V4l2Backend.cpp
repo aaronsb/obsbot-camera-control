@@ -20,6 +20,13 @@
 namespace {
 
 using MeetSe2ExtensionPayload = std::array<unsigned char, 60>;
+constexpr uint8_t kMeetSe2CameraControl = 0x02;
+constexpr uint8_t kMeetSe2DeviceInfo = 0x0d;
+constexpr uint16_t kMeetSe2GetFirmwareVersion = 0x0408;
+constexpr uint16_t kMeetSe2GetHighResolutionMode = 0xdcc2;
+constexpr uint16_t kMeetSe2SetHighResolutionMode = 0xdc82;
+constexpr uint16_t kMeetSe2GetAutoOrientation = 0x3e82;
+constexpr uint16_t kMeetSe2SetAutoOrientation = 0x3ec2;
 constexpr uint16_t kMeetSe2GetAutoSleep = 0xa182;
 constexpr uint16_t kMeetSe2SetAutoSleep = 0xa1c2;
 constexpr uint16_t kMeetSe2SetSleeping = 0xa0c2;
@@ -54,26 +61,35 @@ uint16_t crc16Usb(const unsigned char *data, size_t size)
     return crc ^ 0xffff;
 }
 
+struct MeetSe2FrameArgument {
+    uint32_t value;
+    uint8_t length = 4;
+    uint8_t flags = 0x25;
+};
+
 // Selector 2 has one reply mailbox. Hold the same lock for writes and request/reply pairs.
-int sendMeetSe2Frame(int fd, uint16_t commandId, uint16_t sequence, std::optional<uint32_t> value)
+int sendMeetSe2Frame(int fd, uint8_t recipient, uint16_t commandId, uint16_t sequence,
+                     std::optional<MeetSe2FrameArgument> argument)
 {
-    MeetSe2ExtensionPayload frame{0xaa, static_cast<uint8_t>(value ? 0x25 : 0x01), 0, 0, 12, 0, 0, 0, 0x0a, 0x02};
+    MeetSe2ExtensionPayload frame{0xaa, 0x01, 0, 0, 12, 0, 0, 0, 0x0a, recipient};
+    if (argument)
+        frame[1] = argument->flags;
     writeLe16(frame, 2, sequence);
     writeLe16(frame, 10, commandId);
     writeLe16(frame, 6, crc16Usb(frame.data(), 12));
-    if (value) {
-        writeLe16(frame, 12, 4);
-        writeLe16(frame, 16, *value & 0xffff);
-        writeLe16(frame, 18, *value >> 16);
-        writeLe16(frame, 14, crc16Usb(frame.data() + 12, 8));
+    if (argument) {
+        writeLe16(frame, 12, argument->length);
+        for (size_t index = 0; index < argument->length; ++index)
+            frame[16 + index] = (argument->value >> (8 * index)) & 0xff;
+        writeLe16(frame, 14, crc16Usb(frame.data() + 12, 4 + argument->length));
     }
     return queryMeetSe2Extension(fd, UVC_SET_CUR, frame, 2) ? 0 : -errno;
 }
 
-std::optional<int> readMeetSe2WideAutoSleepSeconds(int fd)
+std::optional<uint32_t> readMeetSe2FrameValue(int fd, uint8_t recipient, uint16_t commandId, uint16_t dataLength)
 {
     const uint16_t sequence = meetSe2FrameSequence++;
-    if (sendMeetSe2Frame(fd, kMeetSe2GetAutoSleep, sequence, std::nullopt) != 0)
+    if (sendMeetSe2Frame(fd, recipient, commandId, sequence, std::nullopt) != 0)
         return std::nullopt;
 
     for (int attempt = 0; attempt < 6; ++attempt) {
@@ -82,21 +98,30 @@ std::optional<int> readMeetSe2WideAutoSleepSeconds(int fd)
         if (!queryMeetSe2Extension(fd, UVC_GET_CUR, reply, 2))
             return std::nullopt;
         if (reply[0] != 0xaa || reply[1] != 0x29 || readLe16(reply, 2) != sequence ||
-            readLe16(reply, 4) != 12 || reply[8] != 0x02 || reply[9] != 0x0a ||
-            readLe16(reply, 10) != kMeetSe2GetAutoSleep || readLe16(reply, 12) != 4)
+            readLe16(reply, 4) != 12 || reply[8] != recipient || reply[9] != 0x0a ||
+            readLe16(reply, 10) != commandId || readLe16(reply, 12) != dataLength)
             continue;
 
         const uint16_t headerCrc = readLe16(reply, 6);
         const uint16_t dataCrc = readLe16(reply, 14);
         writeLe16(reply, 6, 0);
         writeLe16(reply, 14, 0);
-        if (headerCrc != crc16Usb(reply.data(), 12) || dataCrc != crc16Usb(reply.data() + 12, 8))
+        if (headerCrc != crc16Usb(reply.data(), 12) || dataCrc != crc16Usb(reply.data() + 12, 4 + dataLength))
             continue;
 
-        const uint32_t seconds = readLe16(reply, 16) | (uint32_t(readLe16(reply, 18)) << 16);
-        return seconds <= INT32_MAX ? static_cast<int>(seconds) : static_cast<int>(int64_t(seconds) - 0x100000000LL);
+        if (dataLength == 1)
+            return reply[16];
+        return readLe16(reply, 16) | (uint32_t(readLe16(reply, 18)) << 16);
     }
     return std::nullopt;
+}
+
+std::optional<int> readMeetSe2WideAutoSleepSeconds(int fd)
+{
+    const auto seconds = readMeetSe2FrameValue(fd, kMeetSe2CameraControl, kMeetSe2GetAutoSleep, 4);
+    if (!seconds)
+        return std::nullopt;
+    return *seconds <= INT32_MAX ? static_cast<int>(*seconds) : static_cast<int>(int64_t(*seconds) - 0x100000000LL);
 }
 
 V4l2Backend::MeetSe2Controls readMeetSe2Controls(int fd)
@@ -123,9 +148,12 @@ V4l2Backend::MeetSe2Controls readMeetSe2Controls(int fd)
         controls.radioDistance = static_cast<V4l2Backend::MeetSe2RadioDistance>(distance);
     controls.microphoneEnabled = (status[0x22] & 0x10) != 0;
     switch (status[0x0c]) {
+        // The camera can apply the upside-down correction itself.
+        case 0x00:
+        case 0x04: controls.portraitRotation = 0; break;
         case 0x02: controls.portraitRotation = -90; break;
         case 0x05: controls.portraitRotation = 90; break;
-        default: controls.portraitRotation = 0; break;
+        default: break;
     }
     if (status[0x18] == 0 && status[0x1c] == 0xff && status[0x20] == 0xff)
         controls.framingMode = MeetSe2FramingMode::Group;
@@ -192,18 +220,24 @@ int V4l2Backend::openDevice() const
 
 std::string V4l2Backend::findObsbotDevice(const std::string &meetSe2Port)
 {
-    return findCaptureDevice(!meetSe2Port.empty(), meetSe2Port);
+    return findCaptureDevice(meetSe2Port.empty() ? CaptureDeviceType::AnyObsbot : CaptureDeviceType::MeetSe2,
+                             meetSe2Port);
 }
 
 std::string V4l2Backend::findMeetSe2Device(const std::string &requestedPath)
 {
     if (requestedPath.empty())
-        return findCaptureDevice(true, {});
+        return findCaptureDevice(CaptureDeviceType::MeetSe2);
     const auto port = meetSe2UsbPort(requestedPath);
-    return port.empty() ? std::string{} : findCaptureDevice(true, port);
+    return port.empty() ? std::string{} : findCaptureDevice(CaptureDeviceType::MeetSe2, port);
 }
 
-std::string V4l2Backend::findCaptureDevice(bool meetSe2Only, const std::string &meetSe2Port)
+std::string V4l2Backend::findOtherObsbotDevice()
+{
+    return findCaptureDevice(CaptureDeviceType::OtherObsbot);
+}
+
+std::string V4l2Backend::findCaptureDevice(CaptureDeviceType type, const std::string &meetSe2Port)
 {
     DIR *dir = opendir("/dev");
     if (!dir)
@@ -216,7 +250,7 @@ std::string V4l2Backend::findCaptureDevice(bool meetSe2Only, const std::string &
             continue;
 
         std::string path = "/dev/" + name;
-        if (meetSe2Only) {
+        if (type == CaptureDeviceType::MeetSe2) {
             const auto port = meetSe2UsbPort(path);
             if (port.empty() || (!meetSe2Port.empty() && port != meetSe2Port))
                 continue;
@@ -229,7 +263,9 @@ std::string V4l2Backend::findCaptureDevice(bool meetSe2Only, const std::string &
         if (ioctl(fd, VIDIOC_QUERYCAP, &cap) == 0) {
             std::string card(reinterpret_cast<const char *>(cap.card));
             bool isVideoCapture = (cap.device_caps & V4L2_CAP_VIDEO_CAPTURE) != 0;
-            if (isVideoCapture && (meetSe2Only || card.find("OBSBOT") != std::string::npos)) {
+            if (isVideoCapture && (type == CaptureDeviceType::MeetSe2 || card.find("OBSBOT") != std::string::npos) &&
+                (type != CaptureDeviceType::OtherObsbot ||
+                 (std::memcmp(cap.bus_info, "usb-", 4) == 0 && meetSe2UsbPort(path).empty()))) {
                 ::close(fd);
                 closedir(dir);
                 return path;
@@ -289,6 +325,49 @@ V4l2Backend::MeetSe2Controls V4l2Backend::getMeetSe2Controls() const
     const auto controls = readMeetSe2Controls(fd);
     ::close(fd);
     return controls;
+}
+
+std::string V4l2Backend::getMeetSe2FirmwareVersion() const
+{
+    if (meetSe2UsbAddress(m_devicePath).empty())
+        return {};
+    const int fd = openDevice();
+    if (fd < 0)
+        return {};
+    const std::lock_guard<std::mutex> lock(meetSe2FramedMutex);
+    const auto version = readMeetSe2FrameValue(fd, kMeetSe2DeviceInfo, kMeetSe2GetFirmwareVersion, 8);
+    ::close(fd);
+    if (!version || *version == 0)
+        return {};
+
+    return std::to_string(*version >> 24) + '.' + std::to_string((*version >> 16) & 0xff) + '.' +
+           std::to_string((*version >> 8) & 0xff) + '.' + std::to_string(*version & 0xff);
+}
+
+std::optional<bool> V4l2Backend::getMeetSe2FramedFlag(uint16_t commandId, uint16_t dataLength) const
+{
+    if (meetSe2UsbAddress(m_devicePath).empty())
+        return std::nullopt;
+    const int fd = openDevice();
+    if (fd < 0)
+        return std::nullopt;
+
+    const std::lock_guard<std::mutex> lock(meetSe2FramedMutex);
+    const auto value = readMeetSe2FrameValue(fd, kMeetSe2CameraControl, commandId, dataLength);
+    ::close(fd);
+    if (!value || *value > 1)
+        return std::nullopt;
+    return *value == 1;
+}
+
+std::optional<bool> V4l2Backend::getMeetSe2HighResolutionMode() const
+{
+    return getMeetSe2FramedFlag(kMeetSe2GetHighResolutionMode, 1);
+}
+
+std::optional<bool> V4l2Backend::getMeetSe2AutoOrientation() const
+{
+    return getMeetSe2FramedFlag(kMeetSe2GetAutoOrientation, 4);
 }
 
 std::optional<int> V4l2Backend::getMeetSe2WideAutoSleepSeconds() const
@@ -415,6 +494,42 @@ int V4l2Backend::setMeetSe2MicrophoneEnabled(bool enabled) const
     return setMeetSe2ByteControl(0x1c, static_cast<uint8_t>(enabled));
 }
 
+int V4l2Backend::setMeetSe2HighResolutionMode(bool enabled) const
+{
+    if (meetSe2UsbAddress(m_devicePath).empty())
+        return -ENODEV;
+    const int fd = openDevice();
+    if (fd < 0)
+        return -errno;
+
+    const std::lock_guard<std::mutex> lock(meetSe2FramedMutex);
+    const int result = sendMeetSe2Frame(fd, kMeetSe2CameraControl, kMeetSe2SetHighResolutionMode,
+                                        meetSe2FrameSequence++, MeetSe2FrameArgument{uint32_t(enabled), 1});
+    ::close(fd);
+    return result;
+}
+
+int V4l2Backend::setMeetSe2AutoOrientation(bool enabled) const
+{
+    if (meetSe2UsbAddress(m_devicePath).empty())
+        return -ENODEV;
+    const int fd = openDevice();
+    if (fd < 0)
+        return -errno;
+
+    const std::lock_guard<std::mutex> lock(meetSe2FramedMutex);
+    int result = sendMeetSe2Frame(fd, kMeetSe2CameraControl, kMeetSe2SetAutoOrientation,
+                                 meetSe2FrameSequence++, MeetSe2FrameArgument{uint32_t(enabled), 4, 0x21});
+    if (result == 0) {
+        // The setter's reply is variable. Give the camera time to apply the change and read it back.
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        result = readMeetSe2FrameValue(fd, kMeetSe2CameraControl, kMeetSe2GetAutoOrientation, 4) == uint32_t(enabled)
+            ? 0 : -EIO;
+    }
+    ::close(fd);
+    return result;
+}
+
 int V4l2Backend::setMeetSe2Sleeping(bool sleeping) const
 {
     if (meetSe2UsbAddress(m_devicePath).empty())
@@ -424,7 +539,8 @@ int V4l2Backend::setMeetSe2Sleeping(bool sleeping) const
         return -errno;
 
     const std::lock_guard<std::mutex> lock(meetSe2FramedMutex);
-    const int result = sendMeetSe2Frame(fd, kMeetSe2SetSleeping, meetSe2FrameSequence++, uint32_t(sleeping));
+    const int result = sendMeetSe2Frame(fd, kMeetSe2CameraControl, kMeetSe2SetSleeping,
+                                        meetSe2FrameSequence++, MeetSe2FrameArgument{uint32_t(sleeping)});
     ::close(fd);
     return result;
 }
@@ -443,7 +559,8 @@ int V4l2Backend::setMeetSe2AutoSleepSeconds(int seconds, bool wideTimer) const
     int result;
     if (wideTimer) {
         const std::lock_guard<std::mutex> lock(meetSe2FramedMutex);
-        result = sendMeetSe2Frame(fd, kMeetSe2SetAutoSleep, meetSe2FrameSequence++, static_cast<uint32_t>(seconds));
+        result = sendMeetSe2Frame(fd, kMeetSe2CameraControl, kMeetSe2SetAutoSleep,
+                                  meetSe2FrameSequence++, MeetSe2FrameArgument{static_cast<uint32_t>(seconds)});
         if (result == 0) {
             result = -EIO;
             for (int attempt = 0; attempt < 3; ++attempt) {

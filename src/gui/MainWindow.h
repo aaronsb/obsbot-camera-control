@@ -46,8 +46,8 @@ private slots:
     void onCameraSelectorChanged(int index);
     void onCameraConnected(const CameraController::CameraInfo &info);
     void onCameraDisconnected();
-    void onMeetSe2MicrophoneRestartStarted();
-    void onMeetSe2MicrophoneRestartFinished(const QString &error);
+    void onMeetSe2RestartStarted();
+    void onMeetSe2RestartFinished(const QString &error);
     void onStateChanged(const CameraController::CameraState &state);
     void onCommandFailed(const QString &description, int errorCode);
     void updateStatus();
@@ -142,11 +142,11 @@ private:
     QTimer m_meetSe2OrientationTimer;
     QTimer m_meetSe2PreviewSettleTimer;
     bool m_meetSe2FramingNeedsRestore = false;
-    bool m_meetSe2MicrophoneRestarting = false;
-    bool m_restorePreviewAfterMicrophoneRestart = false;
+    bool m_meetSe2Restarting = false;
+    bool m_restorePreviewAfterRestart = false;
     QTimer m_resumePreviewTimer;
     QDeadlineTimer m_resumePreviewDeadline;
-    bool m_restoreDetachedPreviewAfterMicrophoneRestart = false;
+    bool m_restoreDetachedPreviewAfterRestart = false;
 
     // Track preview state before minimize
     bool m_previewStateBeforeMinimize;

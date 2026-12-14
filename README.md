@@ -158,6 +158,8 @@ The USB negotiation, Extension Unit observations, and remaining Linux feature ga
 
 For HDR on the Meet SE 2, use **Camera Image → HDR (High Dynamic Range)** with a mode at 60 fps or below. The camera retains its HDR setting during high-frame-rate USB preview.
 
+In **Camera Image → Advanced Camera Settings**, turn **High-Resolution Mode** off to use the direct USB modes above 60 fps. Changing this setting restarts the webcam. **Camera Auto Orientation** controls the camera's upside-down correction. The preview's **Lock rotation** controls host rotation separately.
+
 In **Face Tracking**, use **Enable Auto-Framing** and choose **Group**, **Upper Body**, or **Single Close-Up**. When the camera is rotated to portrait, **Single Close-Up** becomes **Single Body**. The app remembers the selection and defaults to **Upper Body**. Select a standard preview format to change framing and allow a few seconds for the camera to settle.
 
 The app rotates Meet SE 2 preview and snapshot images upright when the camera is turned to either portrait side. Use **Lock rotation** next to the preview status to keep the current image orientation, including in a popped-out preview.
@@ -183,7 +185,9 @@ cmake --build build --target obsbot-meet-se2
 install -Dm755 build/obsbot-meet-se2.so "${XDG_CONFIG_HOME:-$HOME/.config}/obs-studio/plugins/obsbot-meet-se2/bin/64bit/obsbot-meet-se2.so"
 ```
 
-In OBS, add **OBSBOT Meet SE 2 (USB)**, select the capture mode, and set the OBS project frame rate to match for high-rate output. Add the webcam microphone separately as an audio input. If the camera is busy or disconnects while the source is visible, OBS retries on the same USB port and resumes the selected mode once the camera is available. Close the app’s preview to release the camera if it is busy. Hiding the source in all views releases the stream and stops retries. [OBS plugin installation guide](https://obsproject.com/kb/plugins-guide)
+In OBS, add **OBSBOT Meet SE 2 (USB)**, select the capture mode, and set the OBS project frame rate to match for high-rate output. **Auto Rotate** is on by default and follows both portrait directions. Turn it off in the source properties to use the camera's raw orientation. Add the webcam microphone separately as an audio input.
+
+If the camera is busy or disconnects while the source is visible, OBS retries on the same USB port and resumes the selected mode once the camera is available. Close the app’s preview to release the camera if it is busy. Hiding the source in all views releases the stream and stops retries. [OBS plugin installation guide](https://obsproject.com/kb/plugins-guide)
 
 ### Virtual Camera
 - Packages ship the systemd unit and modprobe configuration needed for a virtual camera, but they are **not** enabled automatically.

@@ -42,6 +42,7 @@ public:
     void enablePreview(bool enabled);
     void waitForMeetSe2HdrChange();
     void setCameraDeviceId(const QString &deviceId);
+    void setMeetSe2HighResolutionMode(bool enabled) { m_meetSe2HighResolutionMode = enabled; }
     QString cameraDeviceId() const { return m_requestedDeviceId; }
     QString preferredFormatId() const { return m_selectedFormatId; }
     void setPreferredFormatId(const QString &formatId);
@@ -96,6 +97,7 @@ private:
     QString m_selectedFormatId;
     QString m_requestedDeviceId;
     QString m_directUsbAddress;
+    bool m_meetSe2HighResolutionMode = false;
     int m_detectedRotation = 0;
     QList<QCameraFormat> m_availableFormats;
     std::unique_ptr<MeetSe2Preview> m_directPreview;

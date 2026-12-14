@@ -67,6 +67,8 @@ The GUI and CLI link against `libdev.so`. Comparing the built binaries' undefine
 
 For SDK-recognized cameras, the application uses the SDK for discovery, device identification, status, tracking, PTZ, focus, exposure-related controls, image adjustments and some audio settings. When Linux already exposes the Meet SE 2 capture device, the GUI and CLI identify it by USB ID `3564:ff09` and open it directly. On that path, Meet SE 2 capture and controls use standard V4L2, UVC extension units and direct USB for high frame rates. Those controls include the framed 32-bit sleep timer. The GUI and CLI still link `libdev.so` for the other camera models. The optional direct OBS source links no OBSBOT SDK library.
 
+When the GUI starts or reconnects while the webcam is passed through to a VM, it waits for a Linux capture node and checks for the Meet SE 2 before starting SDK discovery. If the user explicitly selected a Meet SE 2, the GUI looks for it on the same USB port even if the video node number has changed.
+
 ## USB Work Modes
 
 The binary references these camera USB modes, switchable via the SDK:

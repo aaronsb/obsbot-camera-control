@@ -30,6 +30,7 @@ public:
 
     static std::string findObsbotDevice(const std::string &meetSe2Port = {});
     static std::string findMeetSe2Device(const std::string &requestedPath = {});
+    static std::string findOtherObsbotDevice();
     static std::string meetSe2UsbPort(const std::string &devicePath);
     static std::string meetSe2UsbAddress(const std::string &devicePath);
     std::string cardName() const;
@@ -131,10 +132,15 @@ public:
     };
 
     MeetSe2Controls getMeetSe2Controls() const;
+    std::string getMeetSe2FirmwareVersion() const;
+    std::optional<bool> getMeetSe2HighResolutionMode() const;
+    std::optional<bool> getMeetSe2AutoOrientation() const;
     static constexpr int kMeetSe2LegacyAutoSleepLimit = 32767;
     static constexpr int kMeetSe2AutoSleepLimit = 65535;
     std::optional<int> getMeetSe2WideAutoSleepSeconds() const;
     int setMeetSe2HDR(bool enabled) const;
+    int setMeetSe2HighResolutionMode(bool enabled) const;
+    int setMeetSe2AutoOrientation(bool enabled) const;
     int setMeetSe2AutoFraming(std::optional<MeetSe2FramingMode> mode) const;
     int updateMeetSe2Gestures(const MeetSe2GestureChange &change, MeetSe2GestureSettings &requested) const;
     int setMeetSe2NoiseReduction(MeetSe2NoiseReduction level) const;
@@ -149,7 +155,9 @@ private:
     bool m_configured = false;
     std::string m_devicePath;
     int openDevice() const;
-    static std::string findCaptureDevice(bool meetSe2Only, const std::string &meetSe2Port);
+    enum class CaptureDeviceType { AnyObsbot, MeetSe2, OtherObsbot };
+    static std::string findCaptureDevice(CaptureDeviceType type, const std::string &meetSe2Port = {});
+    std::optional<bool> getMeetSe2FramedFlag(uint16_t commandId, uint16_t dataLength) const;
     int setMeetSe2ByteControl(uint8_t opcode, uint8_t value) const;
     bool queryWhiteBalanceChannels(unsigned long request, WhiteBalanceChannels &channels) const;
 };

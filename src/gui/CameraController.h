@@ -48,6 +48,8 @@ public:
         std::optional<bool> meetSe2AudioAutoGain;
         std::optional<V4l2Backend::MeetSe2RadioDistance> meetSe2RadioDistance;
         std::optional<bool> meetSe2MicrophoneEnabled;
+        std::optional<bool> meetSe2HighResolutionMode;
+        std::optional<bool> meetSe2AutoOrientation;
         std::optional<bool> meetSe2Sleeping;
         std::optional<int> meetSe2AutoSleepSeconds;
         int meetSe2AutoSleepLimit = V4l2Backend::kMeetSe2LegacyAutoSleepLimit;
@@ -139,6 +141,8 @@ public:
     bool setMeetSe2AudioAutoGain(bool enabled);
     bool setMeetSe2RadioDistance(V4l2Backend::MeetSe2RadioDistance distance);
     bool setMeetSe2MicrophoneEnabled(bool enabled);
+    bool setMeetSe2HighResolutionMode(bool enabled);
+    bool setMeetSe2AutoOrientation(bool enabled);
     bool setMeetSe2Sleeping(bool sleeping);
     bool setMeetSe2AutoSleepSeconds(int seconds);
     bool setMeetSe2MicrophoneDuringSleep(bool enabled);
@@ -213,8 +217,8 @@ signals:
     void cameraConnected(const CameraInfo &info);
     void cameraDisconnected();
     void meetSe2HdrChanged();
-    void meetSe2MicrophoneRestartStarted();
-    void meetSe2MicrophoneRestartFinished(const QString &error);
+    void meetSe2RestartStarted();
+    void meetSe2RestartFinished(const QString &error);
     void stateChanged(const CameraState &state);
     void commandFailed(const QString &description, int errorCode);
     void configLoaded();  // Emitted after config is successfully loaded
@@ -223,19 +227,22 @@ private:
     std::shared_ptr<Device> m_device;
     bool m_connected;
     QString m_selectedDevicePath;
+    std::string m_selectedMeetSe2Port;
     bool m_v4l2Only = false;
     bool m_v4l2HdrSupported = false;
     bool m_v4l2AutoFramingSupported = false;
     QDeadlineTimer m_v4l2AutoFramingSettle;
     QDeadlineTimer m_meetSe2GestureSettle;
-    struct MeetSe2MicrophoneRestart {
+    enum class MeetSe2RestartSetting { Microphone, HighResolutionMode };
+    struct MeetSe2Restart {
         std::string usbPort;
         std::string oldAddress;
+        MeetSe2RestartSetting setting;
         bool enabled;
         QDeadlineTimer deadline;
     };
-    std::optional<MeetSe2MicrophoneRestart> m_meetSe2MicrophoneRestart;
-    QTimer m_meetSe2MicrophoneRestartTimer;
+    std::optional<MeetSe2Restart> m_meetSe2Restart;
+    QTimer m_meetSe2RestartTimer;
     struct PortraitRotationRead {
         quint64 revision;
         std::optional<int> degrees;
@@ -244,7 +251,7 @@ private:
     quint64 m_portraitRotationRevision = 0;
     bool m_portraitRotationReadPending = false;
     V4l2Backend m_v4l2;
-    QTimer *m_v4l2ScanTimer = nullptr;
+    QTimer m_v4l2ScanTimer;
     QTimer *m_sdkGraceTimer = nullptr;  // Waits for async SDK detection before V4L2 fallback
     bool m_sdkDiscoveryStarted = false;
     bool m_sdkClosed = false;           // Devices::close() has run; the SDK is gone for this process
@@ -277,10 +284,12 @@ private:
     void connectSdkDevice(const std::shared_ptr<Device> &dev);
     void startSdkGraceThenFallback();
     bool tryConnectMeetSe2();
+    void waitForV4l2Device();
     void closeSdk();
     void tryV4l2Fallback();
-    void pollMeetSe2MicrophoneRestart();
-    void finishMeetSe2MicrophoneRestart(const QString &error);
+    bool changeMeetSe2RestartSetting(MeetSe2RestartSetting setting, bool enabled);
+    void pollMeetSe2Restart();
+    void finishMeetSe2Restart(const QString &error);
     void refreshV4l2ControlRanges();
     void updateV4l2ImageState();
     void restoreV4l2ExposureDependentSettings(const Config::CameraSettings &settings);

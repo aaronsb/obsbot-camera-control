@@ -89,13 +89,15 @@ Releasing each source restored standard 1080p60 V4L2 capture. With the OBS proje
 
 The direct OBS source retries while visible and keeps the selected physical USB port. An isolated libobs test held the V4L2 capture interface open and released it after the OBS source started. OBS received video about 3.8 seconds after release. Toggling the microphone in both directions also triggered two real USB restarts. The same OBS source resumed 1080p100 about 1.7 and 2.3 seconds after Linux saw the camera return. Frame timestamps stayed increasing, and the original microphone setting was restored. Hiding the source stopped retries and returned the interface to V4L2. A separate test destroyed a source while its selected port was missing and confirmed that it left the available camera free.
 
+**Auto Rotate** in the direct OBS source reads the orientation from VideoControl every 250 ms while enabled. OBS applies the rotation when rendering the source. A four-color test image confirmed both portrait directions, the raw orientation when the switch was off and retention of the last orientation during an unknown sensor reading. With the physical camera streaming and the two portrait statuses simulated, the OBS filter received approximately 99.5–100.0 fps at 1080p100, 118.0–119.5 fps at 720p120 and 150.0 fps at 720p150 while rendering the source in portrait. [OBS source rotation API](https://docs.obsproject.com/reference-sources#c.obs_source_set_async_rotation)
+
 ## Vendor Extension Unit
 
 The VideoControl interface exposes Extension Unit 2 with GUID `9a1e7291-6843-4683-6d92-39bc7906ee49`. Its descriptor advertises selectors `0x01` through `0x07` with the control bitmap `7f 00`. Read-only Linux `UVCIOC_CTRL_QUERY` tests returned `GET_LEN=60` and `GET_INFO=0x03` for all seven selectors, indicating advertised GET and SET support. The corresponding raw USB requests address `wIndex=0x0200` and `wValue=selector << 8`. Use `UVCIOC_CTRL_QUERY` on the V4L2 capture node for future vendor control tests so the video streaming interface can stay with the Linux driver. [Linux UVC Extension Unit API](https://docs.kernel.org/userspace-api/media/drivers/uvcvideo.html)
 
 | Selector | Observed traffic or queries | Status |
 |---|---|---|
-| `0x02` | Framed 60-byte writes, plus reads | Header layout and CRC verified against 100 outbound captures. Also used for manual sleep/wake and the 32-bit Auto Sleep getter and setter. |
+| `0x02` | Framed 60-byte writes, plus reads | Used for firmware version, manual sleep/wake and the 32-bit Auto Sleep getter and setter. |
 | `0x06` | 60-byte status reads and unframed 60-byte writes | Used for HDR, AI auto-framing, auto-sleep timing and microphone controls. The bundled SDK maps `12 01 value` to `cameraSetDisableSleepWithoutStreamU`. See the timing test below for observed firmware behavior. |
 | `0x01`, `0x03`–`0x05`, `0x07` | Linux length and capability queries | No Meet SE 2 feature mapping verified. |
 
@@ -112,6 +114,29 @@ The initial 100 framed writes on selector `0x02` had the following header. This 
 | 12–59 | Bytes beyond the declared header | Varied between repeated requests. No meaning established. |
 
 Calculate the header CRC over bytes 0–11 with offsets 6–7 zeroed. CRC-16/USB uses reflected polynomial `0xa001`, initial value `0xffff` and final XOR `0xffff`. For example, the observed header `aa 01 39 00 0c 00 36 9a 0a 02 02 ab` has CRC `0x9a36`. The checksum match validates framing. Attribute a new command with a controlled state change and readback before adding it to the GUI. [Related-model protocol reference](https://github.com/ananthb/libobsbot)
+
+### Firmware version read
+
+OBSBOT Center read the firmware version during camera discovery using Extension Unit 2, selector 2. Send a 60-byte `SET_CUR` with setup bytes `21 01 00 02 00 02 3c 00`. The 12-byte request header uses flag `0x01`, a little-endian sequence, and command bytes `0a 0d 08 04`. Zero-fill the remaining bytes. For sequence `1`, the header is `aa 01 01 00 0c 00 c1 50 0a 0d 08 04`.
+
+Poll `GET_CUR` with setup bytes `a1 81 00 02 00 02 3c 00`. The matching reply uses flag `0x29`, the same sequence and command bytes `0d 0a 08 04`. Its argument length is `8` at offsets 12–13, followed by the argument CRC at offsets 14–15. Calculate that CRC over offsets 12–23 with the CRC field zeroed. Offsets 16–19 hold the four version components in reverse order. The bytes `01 0a 03 01` read as `1.3.10.1`. The remaining four argument bytes were zero in the capture.
+
+The Linux CLI read `1.3.10.1` from the camera, matching OBSBOT Center. The GUI uses the same getter in its existing connection status, and the CLI reports the version at startup. USB `bcdDevice` is a separate field. [Linux implementation](../src/gui/V4l2Backend.cpp)
+
+### High-Resolution Mode
+
+OBSBOT Center exposed this setting on firmware `1.4.13.1`. A Windows capture recorded On → Off → On → Off. Each change restarted the camera. The new USB address appeared on the same physical port roughly 16–17 seconds after the write. The VID/PID stayed `3564:ff09`.
+
+Both requests use Extension Unit 2, selector 2, with a 60-byte `SET_CUR` setup packet `21 01 00 02 00 02 3c 00`. Use the normal 12-byte framed header and CRC. The getter uses flag `0x01` with command bytes `0a 02 c2 dc`. Poll the matching sequence with `GET_CUR` (`a1 81 00 02 00 02 3c 00`). The reply uses flag `0x29`, command bytes `02 0a c2 dc` and a one-byte argument at offset 16. A reply of `00` means Off and `01` means On. The setter uses flag `0x25` and command bytes `0a 02 82 dc` with the same one-byte values.
+
+| Mode | Argument block at offsets 12–16 | Webcam formats and measured behavior |
+|---|---|---|
+| Off | `01 00 e6 3f 00` | MJPEG at 720p, 1080p and 1440p, plus YUYV at 640×360 and 640×480. The Linux direct USB check delivered 1080p at 100.00 fps, 720p at 120.01 fps and 720p at 150.02 fps. |
+| On | `01 00 27 ff 01` | MJPEG only, with standard modes at 720p and 1080p up to 60 fps and 1440p up to 30 fps. The Linux direct 1080p probe returned `166666` (about 60 fps). |
+
+The argument CRC covers the five bytes at offsets 12–16 with offsets 14–15 zeroed. The Linux getter verified Off after the final Windows change and USB handoff. The 1440p standard mode remained capped at 30 fps in both settings. [OBSBOT mode specification](https://www.obsbot.com/obsbot-meet-se-full-hd-webcam)
+
+The Linux GUI shows **High-Resolution Mode** under **Camera Image → Advanced Camera Settings** when the supported firmware returns a valid mode. It asks before restarting the webcam, reconnects on the same USB port and checks the setting after reconnecting. When the mode is On, the preview uses the standard formats and omits the direct USB high-frame-rate options.
 
 ### Sleep and wake
 
@@ -209,7 +234,28 @@ The initial toggle capture saw `00 01 02` for On while OBSBOT Center showed Grou
 
 The portrait capture confirmed that OBSBOT Center sends `0d 02 01 00` for **Single Body** and `0d 02 01 01` for **Upper Body**. The same single-person framing setting applies in both orientations. The app displays **Single Body** when the device reports portrait and preserves the existing `meet_se2_framing_mode=close_up` setting for configuration compatibility. [OBSBOT framing modes](https://www.obsbot.com/obsbot-meet-se-full-hd-webcam/faq)
 
-Status offset `0x0c` was `0x00` in landscape, `0x02` on one portrait side, and `0x05` on the opposite side. The tested portrait MJPEG feed still carried full-width `1920 × 1080` frames. The app rotates landscape-shaped input 90° counterclockwise for `0x02` and 90° clockwise for `0x05`. The processed portrait frame dimensions are transposed for display and snapshots. During live preview, the app schedules background orientation reads every 250 ms and skips a poll if the previous read is still running. The **Lock rotation** button holds the applied image rotation while physical orientation and framing mode continue to update.
+Status offset `0x0c` reported the following values during a physical rotation test on Linux.
+
+| Webcam position | Status byte | Host rotation |
+|---|---|---|
+| Upright landscape | `00` | None |
+| First portrait side | `02` | 90° counterclockwise |
+| Upside-down landscape | `04` | None when camera Auto Orientation is On. The camera applies the 180° correction. |
+| Opposite portrait side | `05` | 90° clockwise |
+
+The tested portrait MJPEG feed still carried full-width `1920 × 1080` frames. The GUI transposes the processed dimensions for display and snapshots. During live preview it schedules background orientation reads every 250 ms and skips a poll if the previous read is still running. Unknown status values preserve the last known orientation. **Lock rotation** holds the applied rotation while physical orientation and framing mode continue to update. [OBSBOT orientation FAQ](https://www.obsbot.com/obsbot-meet-se-full-hd-webcam/faq)
+
+#### Auto Orientation on firmware 1.4.13.1
+
+OBSBOT Center's **Auto Orientation** switch was selectable in the retest. The Windows trace captured the Off and On writes on the same USB address. Linux reproduced both settings and confirmed them with the device getter. The camera ended upright with the switch restored to On.
+
+Both requests use Extension Unit 2, selector 2, with the 60-byte `SET_CUR` setup packet `21 01 00 02 00 02 3c 00`. The getter uses flag `0x01` and command bytes `0a 02 82 3e`. Poll `GET_CUR` (`a1 81 00 02 00 02 3c 00`) for the matching sequence with flag `0x29` and command bytes `02 0a 82 3e`. The four-byte little-endian reply argument is `0` for Off and `1` for On. The setter uses flag `0x21` and command bytes `0a 02 c2 3e`, with argument block `04 00 be 07 00 00 00 00` for Off and `04 00 bf fb 01 00 00 00` for On. The setter reply size varied. Use the getter to verify the change.
+
+At 1080p30 with High-Resolution Mode Off, raw Linux MJPEG decoded as `1920 × 1080` in all four physical positions. In the steady portrait comparison, turning Auto Orientation Off left the orientation status at `0x02`. The raw preview stayed sideways while the firmware setting was toggled Off and restored to On. The tested portrait path still needs host rotation.
+
+A separate upside-down test confirmed that Auto Orientation controls the camera's 180° correction. With the camera upright, the tester turned the setting Off and verified readback. After physically turning the camera upside down, the raw image was inverted and status offset `0x0c` still read `0x00`. Restoring the setting to On while holding the same upside-down position corrected the raw image and changed the status to `0x04`. The decoded images correlated at 0.946 after a 180° comparison, versus 0.133 without it. Both streams used `1920 × 1080` frames, with host rotation disabled. Turning the setting Off while the camera was already upside down initially retained the existing correction, so the starting camera orientation matters when testing Off.
+
+The Linux GUI's **Camera Auto Orientation** checkbox reads and changes this firmware setting under **Camera Image → Advanced Camera Settings**. The preview's **Lock rotation** continues to control the host rotation independently.
 
 With the camera still in portrait on Linux, the GUI selected Group, Single Body and Upper Body, confirmed each selection from the device, and switched Single Body off and back on. The on/off and mode commands were the same as in landscape.
 
@@ -387,17 +433,25 @@ During live preview, a 1379 Hz tone played at fixed output gain. A one-second st
 
 ## Linux porting candidates
 
-These are gaps in this app's Meet SE 2 support. Some have standard Linux controls or work in the camera itself. The remaining work is exposing the controls or verifying how the camera configures them.
+This inventory compares the controls seen in OBSBOT Center for Windows with the Linux GUI and the direct OBS source.
 
 | Feature | What is available today | What to test next |
 |---|---|---|
-| Sleep background | Linux supports Sleep, Wake, Auto Sleep, and the microphone setting during sleep. | Capture selection and upload separately if custom sleep backgrounds are needed. |
-| Camera-native orientation and mirroring | The app rotates portrait frames and can mirror the processed image. | Capture any explicit camera-side orientation or mirror setting offered in Center. Verify the camera-side change in a second capture app. |
+| Autofocus on/off | The **Auto** checkbox beside **Focus** in the **Tracking** tab uses the standard V4L2 continuous autofocus control. Clearing it enables the manual focus slider. | Already available. Linux readback reported continuous autofocus on. |
+| Autofocus mode (Global or Face) | The existing SDK-backed face focus checkbox is hidden for the Meet SE 2. | Capture Global → Face → Global with autofocus on. Use a face and a foreground object at different distances to test the change. The SDK's face focus API is a candidate. Its separate autofocus-mode enum describes continuous, single and manual focus. |
+| Sleep background selection | Linux supports Sleep, Wake, Auto Sleep and the microphone setting during sleep. | Change between built-in backgrounds and check the sleeping stream in a separate capture app. |
+| Custom sleep background upload | The SDK has APIs for transferring image slots. The Meet SE 2 upload transport is unverified. | Capture a small test image upload on control and bulk endpoints. Check whether another capture app receives the image while the camera is asleep and after reconnect. |
+| Device-side mirror | The GUI's **Mirror view** applies a host-side horizontal flip. No standard flip control was listed by V4L2 on the test unit. | If Center exposes a mirror switch for this model, compare it with an independent raw camera feed using a scene with readable text. |
+| Camera Status Light and brightness | Neither is exposed for the Meet SE 2. The SDK exports `sysMgSetLedEnabledR` and `sysMgSetLedBrightnessR` with corresponding getters. | Capture On → Off → On and levels 1, 2 and 3 in separate passes. Check readback and visible brightness. The Windows labels do not establish the wire values. |
+| Firmware Version | The Meet SE 2 GUI and CLI use the direct selector 2 version read. Linux readback matched OBSBOT Center at `1.3.10.1`. | Verify the displayed version again after updating. |
+| Firmware Version Update and Manual Upgrade | OBSBOT Center's automatic update used two MTP transfers, documented below. The Linux app does not implement an updater. | Attribute the commands that enter and advance the update stages. Check whether local file selection uses the same stages. |
+| Restore Factory Settings | The SDK declares a factory-reset API. The Linux app does not expose a Meet SE 2 hardware reset. | Treat as a separate test after recording the device settings and custom backgrounds. Determine which settings are reset and whether the device reconnects. |
+| Auto Orientation | **Camera Auto Orientation** in the GUI controls the camera's upside-down correction separately from the preview's rotation lock. | The raw portrait stream needs host rotation in both settings. |
 | Built-in microphone configuration | The Linux app exposes Noise Reduction, Auto Gain, Radio Distance and Disable Microphone. The fixed-speaker test confirmed a level change for each distance setting. | Measure pickup at known physical distances with a calibrated source. |
-| High-Resolution Mode | OBSBOT describes this separate mode as favoring higher resolutions at up to 60 fps in third-party apps. It was greyed out during the Windows test, so there is no attributed toggle trace. | Capture both positions when Center allows a toggle. Compare the USB descriptors and frame negotiation after reconnect. This toggle was unnecessary for the verified direct 1080p/100 negotiation. |
+| High-Resolution Mode | The GUI confirms the restart and reads the setting after reconnecting. Off makes the direct USB high-frame-rate modes available in the preview. | Available on supported Meet SE 2 firmware from `1.4.13.1`. [Firmware release notes](https://www.obsbot.com/download/obsbot-meet-se/) |
 | 1080p/100 in OBS and other webcam clients | The GUI captures the rate directly. The optional native OBS source also receives decoded frames through the shared direct USB capture path. Standard V4L2 enumeration still lists 60 fps for the physical node. | Measure the generic virtual output with a real v4l2loopback device, including receiver frame timestamps and duplicates. |
 
-Native mirroring and the separate High-Resolution Mode still need an attributed command. The GUI rotation, rotation lock and horizontal mirror were checked against a synthetic four-color image.
+The camera-side **Auto Orientation** command is recorded above. Native mirroring still needs an attributed command. The GUI rotation, rotation lock and horizontal mirror were checked against a synthetic four-color image.
 
 A separate OpenGL check rendered a 96 × 72 color pattern through each of the 16 Creative FX adjustments independently. Every adjustment changed the processed output, minimum saturation made all 6,912 pixels gray, and resetting the effects restored the baseline pixel for pixel. These adjustments operate on the host.
 
@@ -410,3 +464,39 @@ The vendor's beauty filters, background replacement, eye-contact effects, telepr
 3. Record the exact request and response, the Extension Unit and selector, the data length, byte order, any checksum, the visible effect and whether the setting survived reconnect. Validate a Linux readback before adding a GUI control.
 
 Keep raw captures local. Record only the sanitized bytes and observations needed to reproduce each feature in this document. Device identifiers beyond VID and PID and incidental audio or video are unnecessary for the protocol reference.
+
+### Firmware update from 1.3.10.1 to 1.4.13.1
+
+OBSBOT Center's **Update** action transferred two objects over MTP. During the update the webcam re-enumerated twice as **USB Function Filesystem**, then returned as **OBSBOT Meet SE 2**. Each enumeration kept VID:PID `3564:ff09` and used a new USB address on the same physical port. A temporary VirtualBox filter for the VID and PID reattached the camera at each stage while the host recorded its control and bulk traffic. The trace logged 3,369 packets, with zero `usbmon` drops and zero truncated payloads.
+
+In both update stages, interface 0 had class/subclass/protocol `06/01/01`. It exposed `0x04` bulk OUT and `0x85` bulk IN with 512-byte maximum USB packets, plus `0x86` interrupt IN with a 64-byte maximum packet. OBSBOT Center used `SendObjectInfo` (`0x100c`) and `SendObject` (`0x100d`) for each payload. The camera returned MTP response `0x2001` after each `SendObject`.
+
+| Stage | Object name reported in MTP | Payload bytes |
+|---|---|---:|
+| First update-mode enumeration | `Ugsys_Obsbot_pw209_OA_E_PW209_1.4.13.1_release.bin` | 13,505,024 |
+| Second update-mode enumeration | `Obsbot_pw209_OA_E_PW209_1.4.13.1_release.bin` | 64,656,112 |
+
+The vendor download `Obsbot_meetse2_OA_E_PW209_1.4.13.1_release.bin` matched the second MTP object byte for byte. The first MTP object was reconstructed offline from that same download and also matched byte for byte. It retains two unchanged camera modules from the full package. Module `0` is `config` (3,328 bytes), and module `11` is `UPDATERFS.ubi` (13,500,416 bytes). Its module table contains only those entries, in that order, with updated offsets and integrity fields. The bundled SDK's `PkgUg::generateUgsysFwPackage()` calls its package generation and verification routines.
+
+The outer package has magic `0xab20ec98` and a 512-byte header composed of a 256-byte package header and one 256-byte device record. Its camera module starts at offset 512 with magic `0x43414d41`, a 256-byte camera header and a 256-byte record for each module. Module offsets are relative to the camera module's start. All numeric fields in these headers are little endian.
+
+| Record | Fields verified against the two MTP objects |
+|---|---|
+| Outer package header | Total size at offset 8. MD5 at offset 56 covers the camera module and excludes the 512-byte outer header. |
+| Device record | Camera module size at offset 4, CRC-32 at offset 68, and MD5 at offset 72. Both digests cover the entire camera module. |
+| Camera header | Header size, total size and module count at offsets 4, 8 and 12. MD5 at offset 20 covers the module payloads and excludes the header and module records. |
+| Camera module record | Module ID, size and offset at offsets 0, 4 and 8. MD5 at offset 68 covers that module's bytes. |
+
+Each 256-byte record stores a CRC-32 over bytes 0–251 at offset 252. SHA-256 of the first MTP object is `202b60468c59d10fac749bc737296aec5171a84dcb4fea646b5d85880abfe1b0`. SHA-256 of the second object and the original vendor download is `741b8c893194c5afc67ffb4d814e0a916a9d15f330887cb51ed5c4e460a317e7`.
+
+The normal webcam received selector 2 framed writes with command bytes `0a 02 48 00` and `0a 0d 48 18` before its first disconnect. Center also used vendor MTP operation `0x9701` after object transfer. The observed command order alone does not establish the purpose of each command or the package validation and recovery requirements. The local-file upgrade path has not been captured. [OBSBOT webcam upgrade guide](https://www.obsbot.com/explore/obsbot-center/webcam-firmware-upgrade-manual)
+
+Center's version query on the final USB address returned `1.4.13.1`. The Linux CLI read the same version after USB handoff. The first Linux enumeration after the update listed MJPEG at 1920 × 1080 and 1280 × 720 up to 60 fps, and at 2560 × 1440 up to 30 fps. It no longer listed the two YUYV modes from the pre-update baseline. Standard 1080p30 capture delivered 60 frames. The direct 1080p100 check received a `GET_MIN` interval of `166666` (about 60 fps) for format 1, frame 1, on all 25 attempts and exited before committing a stream. The [subsequent High-Resolution Mode test](#high-resolution-mode) reproduced the format change with the switch On and restored high-frame-rate capture with the switch Off.
+
+### Camera software in the 1.4.13.1 package
+
+- The kernel image identifies ARM Linux `5.10.61` and a SigmaStar toolchain. Its embedded device tree names `INFINITY6C SSC027A-S01A` with compatible string `sstar,infinity6c`. During both MTP stages the camera's USB manufacturer string also reported Linux `5.10.61` and `msb250x_udc`.
+- The package contains two byte-identical U-Boot images and two byte-identical kernel images labeled `KERNEL` and `RECOVERY`. The supplied boot configuration defines a NAND layout ending at 128 MiB. It defines separate partitions for the normal system (`ROOTFS`, 48 MiB), the update environment (`UPDATERFS`, 18 MiB), the AI files (`AIFS`, 24 MiB), and device-private and factory data. These are configured partition sizes from the package.
+- The UBI images contain UBIFS volumes named `root`, `updater` and `ai`. The `ai` volume contains `libaimeet.so`, model files and separate horizontal and vertical face and body detection configuration. The normal system and update environment both contain USB gadget and MTP software. In the capture, the camera entered a separate MTP USB mode, accepted the full package during the second transfer and returned to UVC operation reporting the new version. [Linux UBI and UBIFS documentation](https://docs.kernel.org/filesystems/ubifs.html)
+
+Model selection in each camera mode, signing and rollback policy, and the meaning of other undocumented controls remain unverified.

@@ -136,6 +136,8 @@ private:
     CameraController *m_controller;
 
     QCheckBox *m_hdrCheckBox;
+    QCheckBox *m_highResolutionModeCheckBox;
+    QCheckBox *m_cameraAutoOrientationCheckBox;
     QWidget *m_fovRow;
     QComboBox *m_fovComboBox;
     QCheckBox *m_faceAECheckBox;
@@ -190,6 +192,7 @@ private:
     void applyControlRanges();
     void updateWhiteBalanceControls(int mode);
     void updateWhiteBalanceKelvinLabel(int value);
+    void updateMeetSe2AdvancedControls(const CameraController::CameraState &state);
     void updateV4l2ImageControls(const CameraController::CameraState &state);
     void updateMicrophoneControls(const CameraController::CameraState &state);
     void updateSleepControls(const CameraController::CameraState &state);

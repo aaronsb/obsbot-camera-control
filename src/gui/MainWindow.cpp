@@ -173,10 +173,10 @@ MainWindow::MainWindow(QWidget *parent)
             this, &MainWindow::onCameraConnected);
     connect(m_controller, &CameraController::cameraDisconnected,
             this, &MainWindow::onCameraDisconnected);
-    connect(m_controller, &CameraController::meetSe2MicrophoneRestartStarted,
-            this, &MainWindow::onMeetSe2MicrophoneRestartStarted);
-    connect(m_controller, &CameraController::meetSe2MicrophoneRestartFinished,
-            this, &MainWindow::onMeetSe2MicrophoneRestartFinished);
+    connect(m_controller, &CameraController::meetSe2RestartStarted,
+            this, &MainWindow::onMeetSe2RestartStarted);
+    connect(m_controller, &CameraController::meetSe2RestartFinished,
+            this, &MainWindow::onMeetSe2RestartFinished);
     connect(m_controller, &CameraController::stateChanged,
             this, &MainWindow::onStateChanged);
     connect(m_controller, &CameraController::commandFailed,
@@ -1164,9 +1164,9 @@ void MainWindow::onCameraDisconnected()
     updateMeetSe2ControlAvailability();
     m_isCameraSwitch = false;
     updateStatusBanner(false);
-    m_deviceInfoLabel->setText(m_meetSe2MicrophoneRestarting
+    m_deviceInfoLabel->setText(m_meetSe2Restarting
         ? tr("Restarting webcam…") : tr("❌ Camera Disconnected"));
-    m_statusLabel->setText(m_meetSe2MicrophoneRestarting
+    m_statusLabel->setText(m_meetSe2Restarting
         ? tr("Waiting for the webcam to reconnect…") : tr("Status: Not connected"));
     m_cameraWarningLabel->setVisible(false);
     m_cameraWarningLabel->setText("");
@@ -1182,26 +1182,26 @@ void MainWindow::onCameraDisconnected()
     }
 }
 
-void MainWindow::onMeetSe2MicrophoneRestartStarted()
+void MainWindow::onMeetSe2RestartStarted()
 {
-    m_meetSe2MicrophoneRestarting = true;
-    m_restorePreviewAfterMicrophoneRestart = m_previewToggleButton->isChecked();
-    m_restoreDetachedPreviewAfterMicrophoneRestart = m_previewDetached;
+    m_meetSe2Restarting = true;
+    m_restorePreviewAfterRestart = m_previewToggleButton->isChecked();
+    m_restoreDetachedPreviewAfterRestart = m_previewDetached;
     m_previewToggleButton->setEnabled(false);
     m_reconnectButton->setEnabled(false);
     if (m_cameraSelectorCombo)
         m_cameraSelectorCombo->setEnabled(false);
 }
 
-void MainWindow::onMeetSe2MicrophoneRestartFinished(const QString &error)
+void MainWindow::onMeetSe2RestartFinished(const QString &error)
 {
-    m_meetSe2MicrophoneRestarting = false;
+    m_meetSe2Restarting = false;
     m_previewToggleButton->setEnabled(true);
     m_reconnectButton->setEnabled(true);
     populateCameraSelector();
 
     if (m_controller->isConnected()) {
-        if (m_restorePreviewAfterMicrophoneRestart) {
+        if (m_restorePreviewAfterRestart) {
             m_resumePreviewDeadline = QDeadlineTimer(8000);
             m_resumePreviewTimer.start();
         }
@@ -1220,6 +1220,7 @@ void MainWindow::onStateChanged(const CameraController::CameraState &state)
     // Update all widgets with new state
     m_trackingWidget->updateFromState(state);
     m_settingsWidget->updateFromState(state);
+    m_previewWidget->setMeetSe2HighResolutionMode(state.meetSe2HighResolutionMode.value_or(false));
     m_previewWidget->setFrameRotation(m_controller->hasV4l2AutoFraming() ? state.meetSe2PortraitRotation : 0);
     if (m_controller->hasV4l2AutoFraming())
         updateMeetSe2ControlAvailability();
@@ -1587,7 +1588,7 @@ void MainWindow::onPreviewStarted()
 {
     if (m_resumePreviewTimer.isActive()) {
         m_resumePreviewTimer.stop();
-        if (m_restoreDetachedPreviewAfterMicrophoneRestart)
+        if (m_restoreDetachedPreviewAfterRestart)
             m_detachPreviewButton->setChecked(true);
     }
     if (m_controller->hasV4l2AutoFraming())
@@ -1723,7 +1724,7 @@ void MainWindow::populateCameraSelector()
         const int selectedIndex = m_cameraSelectorCombo->findData(selectedPath);
         if (selectedIndex >= 0)
             m_cameraSelectorCombo->setCurrentIndex(selectedIndex);
-        m_cameraSelectorCombo->setEnabled(!m_meetSe2MicrophoneRestarting);
+        m_cameraSelectorCombo->setEnabled(!m_meetSe2Restarting);
     }
     m_cameraSelectorCombo->blockSignals(false);
 

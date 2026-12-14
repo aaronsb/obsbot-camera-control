@@ -35,6 +35,29 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
     connect(m_hdrCheckBox, &QCheckBox::toggled, this, &CameraSettingsWidget::onHDRToggled);
     groupLayout->addWidget(m_hdrCheckBox);
 
+    m_highResolutionModeCheckBox = new QCheckBox(tr("High-Resolution Mode"), m_advancedGroupBox);
+    m_highResolutionModeCheckBox->setToolTip(tr("Limits camera output to MJPEG at 720p or higher and up to 60 fps."));
+    m_highResolutionModeCheckBox->hide();
+    groupLayout->addWidget(m_highResolutionModeCheckBox);
+    connect(m_highResolutionModeCheckBox, &QCheckBox::clicked, this, [this](bool enabled) {
+        updateMeetSe2AdvancedControls(m_controller->getCurrentState());
+        const auto answer = QMessageBox::question(this, tr("Restart Webcam"),
+            tr("Changing High-Resolution Mode will restart the webcam and interrupt video and audio for about 15 seconds. "
+               "When enabled, this mode limits video to 60 fps. Continue?"),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (answer == QMessageBox::Yes)
+            m_controller->setMeetSe2HighResolutionMode(enabled);
+    });
+
+    m_cameraAutoOrientationCheckBox = new QCheckBox(tr("Camera Auto Orientation"), m_advancedGroupBox);
+    m_cameraAutoOrientationCheckBox->setToolTip(tr("Lets the webcam correct the image when it is upside down."));
+    m_cameraAutoOrientationCheckBox->hide();
+    groupLayout->addWidget(m_cameraAutoOrientationCheckBox);
+    connect(m_cameraAutoOrientationCheckBox, &QCheckBox::clicked, this, [this](bool enabled) {
+        if (!m_controller->setMeetSe2AutoOrientation(enabled))
+            updateMeetSe2AdvancedControls(m_controller->getCurrentState());
+    });
+
     // FOV
     m_fovRow = new QWidget(m_advancedGroupBox);
     QHBoxLayout *fovLayout = new QHBoxLayout(m_fovRow);
@@ -493,6 +516,7 @@ void CameraSettingsWidget::onWhiteBalanceKelvinChanged(int value)
 void CameraSettingsWidget::updateFromState(const CameraController::CameraState &state)
 {
     applyControlRanges();
+    updateMeetSe2AdvancedControls(state);
     updateV4l2ImageControls(state);
     updateMicrophoneControls(state);
     updateSleepControls(state);
@@ -650,6 +674,8 @@ void CameraSettingsWidget::refreshV4l2ImageControls()
 {
     m_microphoneGroupBox->hide();
     m_sleepGroupBox->hide();
+    m_highResolutionModeCheckBox->hide();
+    m_cameraAutoOrientationCheckBox->hide();
     const QSignalBlocker exposureBlocker(m_exposureModeCombo);
     const QSignalBlocker shutterBlocker(m_shutterTimeSpinBox);
     const QSignalBlocker frequencyBlocker(m_powerLineFrequencyCombo);
@@ -753,6 +779,18 @@ void CameraSettingsWidget::updateV4l2ImageControls(const CameraController::Camer
     updateSpinBox(m_backlightCompensationSpinBox, state.backlightCompensation);
     if (state.hue)
         updateSpinBox(m_hueSpinBox, *state.hue);
+}
+
+void CameraSettingsWidget::updateMeetSe2AdvancedControls(const CameraController::CameraState &state)
+{
+    const QSignalBlocker highResolutionBlocker(m_highResolutionModeCheckBox);
+    const QSignalBlocker orientationBlocker(m_cameraAutoOrientationCheckBox);
+    m_highResolutionModeCheckBox->setVisible(state.meetSe2HighResolutionMode.has_value());
+    m_highResolutionModeCheckBox->setChecked(state.meetSe2HighResolutionMode.value_or(false));
+    m_cameraAutoOrientationCheckBox->setVisible(state.meetSe2AutoOrientation.has_value());
+    m_cameraAutoOrientationCheckBox->setChecked(state.meetSe2AutoOrientation.value_or(false));
+    m_advancedGroupBox->setVisible(!m_controller->isV4l2Only() || m_controller->hasV4l2HDR() ||
+                                  state.meetSe2HighResolutionMode || state.meetSe2AutoOrientation);
 }
 
 void CameraSettingsWidget::updateMicrophoneControls(const CameraController::CameraState &state)

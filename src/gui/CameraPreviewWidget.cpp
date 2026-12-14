@@ -158,7 +158,7 @@ bool CameraPreviewWidget::isPreviewEnabled() const
 
 bool CameraPreviewWidget::isHighFrameRatePreviewActive() const
 {
-    return m_previewEnabled && MeetSe2Preview::findMode(m_selectedFormatId);
+    return m_previewEnabled && !m_meetSe2HighResolutionMode && MeetSe2Preview::findMode(m_selectedFormatId);
 }
 
 void CameraPreviewWidget::setCameraDeviceId(const QString &deviceId)
@@ -298,7 +298,7 @@ void CameraPreviewWidget::startPreview()
     }
     refreshFormatOptions(device);
     const auto *mode = MeetSe2Preview::findMode(m_selectedFormatId);
-    if (mode && !m_directUsbAddress.isEmpty() && findFormatById(m_selectedFormatId).isNull()) {
+    if (mode && !m_meetSe2HighResolutionMode && !m_directUsbAddress.isEmpty() && findFormatById(m_selectedFormatId).isNull()) {
         m_directPreview = std::make_unique<MeetSe2Preview>(QString::fromUtf8(device.id()), m_directUsbAddress, *mode);
         if (m_virtualCameraStreamer)
             m_virtualCameraStreamer->setFrameRate(mode->fps);
@@ -610,7 +610,7 @@ void CameraPreviewWidget::refreshFormatOptions(const QCameraDevice &device)
         }
         m_formatCombo->addItem(label, id);
     }
-    if (!m_directUsbAddress.isEmpty()) {
+    if (!m_directUsbAddress.isEmpty() && !m_meetSe2HighResolutionMode) {
         for (const auto &mode : MeetSe2Preview::modes) {
             if (!seen.contains(mode.id()))
                 m_formatCombo->addItem(tr("%1 × %2 @ %3 fps (USB)").arg(mode.size.width())

@@ -126,6 +126,7 @@ public:
         std::optional<bool> audioAutoGain;
         std::optional<MeetSe2RadioDistance> radioDistance;
         std::optional<bool> microphoneEnabled;
+        std::optional<int> statusLightLevel;
         std::optional<bool> sleeping;
         std::optional<int> autoSleepSeconds;
         std::optional<bool> microphoneDuringSleep;
@@ -147,6 +148,7 @@ public:
     int setMeetSe2AudioAutoGain(bool enabled) const;
     int setMeetSe2RadioDistance(MeetSe2RadioDistance distance) const;
     int setMeetSe2MicrophoneEnabled(bool enabled) const;
+    int setMeetSe2StatusLightLevel(int level) const;
     int setMeetSe2Sleeping(bool sleeping) const;
     int setMeetSe2AutoSleepSeconds(int seconds, bool wideTimer) const;
     int setMeetSe2MicrophoneDuringSleep(bool enabled) const;

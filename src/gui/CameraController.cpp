@@ -282,6 +282,8 @@ void CameraController::connectV4l2(const std::string &devicePath, bool initializ
     m_currentState.meetSe2AudioAutoGain = controls.audioAutoGain;
     m_currentState.meetSe2RadioDistance = controls.radioDistance;
     m_currentState.meetSe2MicrophoneEnabled = controls.microphoneEnabled;
+    m_currentState.meetSe2StatusLightLevel = controls.statusLightLevel;
+    m_cachedState.meetSe2StatusLightLevel = controls.statusLightLevel;
     const auto firmware = QVersionNumber::fromString(m_cameraInfo.version);
     m_currentState.meetSe2HighResolutionMode = firmware >= QVersionNumber{1, 4, 13, 1}
         ? m_v4l2.getMeetSe2HighResolutionMode() : std::nullopt;
@@ -361,7 +363,7 @@ void CameraController::updateV4l2State()
     if (m_v4l2HdrSupported || m_v4l2AutoFramingSupported ||
         m_currentState.meetSe2NoiseReduction || m_currentState.meetSe2AudioAutoGain ||
         m_currentState.meetSe2RadioDistance || m_currentState.meetSe2MicrophoneEnabled ||
-        m_currentState.meetSe2AutoSleepSeconds) {
+        m_currentState.meetSe2StatusLightLevel || m_currentState.meetSe2AutoSleepSeconds) {
         const auto controls = m_v4l2.getMeetSe2Controls();
         if (m_v4l2HdrSupported && controls.hdr)
             m_currentState.hdrEnabled = *controls.hdr;
@@ -397,6 +399,10 @@ void CameraController::updateV4l2State()
         if (controls.microphoneEnabled) {
             m_currentState.meetSe2MicrophoneEnabled = controls.microphoneEnabled;
             m_cachedState.meetSe2MicrophoneEnabled = controls.microphoneEnabled;
+        }
+        if (controls.statusLightLevel) {
+            m_currentState.meetSe2StatusLightLevel = controls.statusLightLevel;
+            m_cachedState.meetSe2StatusLightLevel = controls.statusLightLevel;
         }
         if (controls.sleeping) {
             m_currentState.meetSe2Sleeping = controls.sleeping;
@@ -519,6 +525,7 @@ void CameraController::disconnectFromCamera()
             m_currentState.meetSe2MicrophoneEnabled.reset();
             m_currentState.meetSe2HighResolutionMode.reset();
             m_currentState.meetSe2AutoOrientation.reset();
+            m_currentState.meetSe2StatusLightLevel.reset();
             m_currentState.meetSe2Sleeping.reset();
             m_currentState.meetSe2AutoSleepSeconds.reset();
             m_currentState.meetSe2MicrophoneDuringSleep.reset();
@@ -528,6 +535,7 @@ void CameraController::disconnectFromCamera()
             m_cachedState.meetSe2MicrophoneEnabled.reset();
             m_cachedState.meetSe2HighResolutionMode.reset();
             m_cachedState.meetSe2AutoOrientation.reset();
+            m_cachedState.meetSe2StatusLightLevel.reset();
             m_cachedState.meetSe2Sleeping.reset();
             m_cachedState.meetSe2AutoSleepSeconds.reset();
             m_cachedState.meetSe2MicrophoneDuringSleep.reset();
@@ -891,6 +899,21 @@ bool CameraController::setMeetSe2AutoOrientation(bool enabled)
     m_currentState.meetSe2AutoOrientation = enabled;
     m_cachedState.meetSe2AutoOrientation = enabled;
     updateV4l2State();
+    return true;
+}
+
+bool CameraController::setMeetSe2StatusLightLevel(int level)
+{
+    if (!m_connected || !m_v4l2Only || !m_currentState.meetSe2StatusLightLevel)
+        return false;
+    if (!executeCommand(tr("Set Camera Status Light"), [this, level]() {
+        return m_v4l2.setMeetSe2StatusLightLevel(level);
+    }))
+        return false;
+
+    m_currentState.meetSe2StatusLightLevel = level;
+    m_cachedState.meetSe2StatusLightLevel = level;
+    emit stateChanged(m_currentState);
     return true;
 }
 

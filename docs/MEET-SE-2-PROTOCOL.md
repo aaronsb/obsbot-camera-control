@@ -431,6 +431,14 @@ A Linux GUI test canceled each change and confirmed the existing USB connection 
 
 During live preview, a 1379 Hz tone played at fixed output gain. A one-second stereo capture from the webcam through PipeWire supplied the samples for each measurement. The median tone amplitude in 50 ms windows, in signed 16-bit sample units, was 75.73 → 2.67 → 0.46 → 0.51 → 40.02 for noise reduction Off → Weak → Medium → Strong → Off. With the speaker in one position, Close → Standard → Far → Close measured 0.01 → 3.87 → 135.44 → 0.01. These figures describe the response in this room. Physical pickup distances still need a calibrated source at known positions. With noise reduction Off and Radio Distance at Far, switching Auto Gain Off → On → Off → On changed the measured tone amplitude from 90–102 to 448–449, back to 98–99, and then to 448–492. Muting the capture source produced digital silence.
 
+### Camera Status Light
+
+On firmware `1.4.13.1`, use the 60-byte Extension Unit 2, selector 6 `SET_CUR` with setup bytes `21 01 00 06 00 02 3c 00`. The payload starts with `1a 01` followed by the level and 57 zero bytes. Level `0` turns the light off, and `1`, `2` and `3` select brightness. Selector 6 `GET_CUR` returns the applied level at status offset `0x21` when the status block starts with `0x27`.
+
+The SDK supplied the initial opcode lead. The Linux app uses direct UVC throughout. A separate framed brightness getter (`0a 12 4d 75`) agreed with selector 6. The SDK-derived separate enable getter (`0a 12 8d 75`) returned a `0x89` error frame with a valid header CRC. The GUI uses level `0` for Off and remembers the last nonzero level in the running app. When the app starts with the light already off, it offers level `2` as the initial brightness.
+
+A Linux Qt test verified all three nonzero levels, Off and On, updates made outside the GUI, and a controller disconnect and reconnect while the light was off. Readback worked in the awake and sleeping camera states without a USB address change. The test restored brightness `2` and the initial sleep state. The user confirmed that the status light works from the Linux GUI. The light output at each brightness level remains unmeasured.
+
 ## Linux porting candidates
 
 This inventory compares the controls seen in OBSBOT Center for Windows with the Linux GUI and the direct OBS source.
@@ -442,7 +450,7 @@ This inventory compares the controls seen in OBSBOT Center for Windows with the 
 | Sleep background selection | Linux supports Sleep, Wake, Auto Sleep and the microphone setting during sleep. | Change between built-in backgrounds and check the sleeping stream in a separate capture app. |
 | Custom sleep background upload | The SDK has APIs for transferring image slots. The Meet SE 2 upload transport is unverified. | Capture a small test image upload on control and bulk endpoints. Check whether another capture app receives the image while the camera is asleep and after reconnect. |
 | Device-side mirror | The GUI's **Mirror view** applies a host-side horizontal flip. No standard flip control was listed by V4L2 on the test unit. | If Center exposes a mirror switch for this model, compare it with an independent raw camera feed using a scene with readable text. |
-| Camera Status Light and brightness | Neither is exposed for the Meet SE 2. The SDK exports `sysMgSetLedEnabledR` and `sysMgSetLedBrightnessR` with corresponding getters. | Capture On → Off → On and levels 1, 2 and 3 in separate passes. Check readback and visible brightness. The Windows labels do not establish the wire values. |
+| Camera Status Light and brightness | **Camera Image → Advanced Camera Settings** exposes the [status light and levels 1–3](#camera-status-light) over direct UVC. | The user confirmed the light works. Linux readback is verified for all levels. |
 | Firmware Version | The Meet SE 2 GUI and CLI use the direct selector 2 version read. Linux readback matched OBSBOT Center at `1.3.10.1`. | Verify the displayed version again after updating. |
 | Firmware Version Update and Manual Upgrade | OBSBOT Center's automatic update used two MTP transfers, documented below. The Linux app does not implement an updater. | Attribute the commands that enter and advance the update stages. Check whether local file selection uses the same stages. |
 | Restore Factory Settings | The SDK declares a factory-reset API. The Linux app does not expose a Meet SE 2 hardware reset. | Treat as a separate test after recording the device settings and custom backgrounds. Determine which settings are reset and whether the device reconnects. |
@@ -500,3 +508,30 @@ Center's version query on the final USB address returned `1.4.13.1`. The Linux C
 - The UBI images contain UBIFS volumes named `root`, `updater` and `ai`. The `ai` volume contains `libaimeet.so`, model files and separate horizontal and vertical face and body detection configuration. The normal system and update environment both contain USB gadget and MTP software. In the capture, the camera entered a separate MTP USB mode, accepted the full package during the second transfer and returned to UVC operation reporting the new version. [Linux UBI and UBIFS documentation](https://docs.kernel.org/filesystems/ubifs.html)
 
 Model selection in each camera mode, signing and rollback policy, and the meaning of other undocumented controls remain unverified.
+
+### Configuration in the 1.4.13.1 package
+
+- The package module named `config` is a shell script for the updater. It defines the NAND partition layout and updates the boot environment during the final update phase when the layout or boot arguments differ.
+- The normal system's `/app/scripts/mount_ubifs.sh` maps `PRIVATE` to `/app/private` and `FACTORY` to `/factory`. The route service uses `/app/private/route` for its runtime data and references `user.json` there. The package contains no image for either partition and no `user.json` in its three included filesystems. The contents of the live file and which camera preferences it holds remain unverified.
+- `AIFS.ubi` ships AI configuration under `/cfg/config/common/`. The horizontal and vertical part-detector files define `HAND`, `HEAD` and `FACE` classes. The parameter-store files include tuning for subject tracking, framing zoom and hand-pose detection.
+- The normal `/app/bin/camera` executable contains `Remo_AF_GetFocusMode`, `Remo_AF_SetFocusMode` and `auto_focus_priority` strings. These give us leads for autofocus research. The numeric values for Global and Face modes and their USB commands remain unverified.
+
+### On-camera AI model files
+
+The four models below were extracted from `/cfg/models/hisi.Default/` in `AIFS.ubi`. The module digest matched its package record, and each extracted file matched the size in its UBIFS inode. Each file starts with `SGSI` and contains a `SIM2` identifier at offset `0x2004`. The model assignments and input shapes come from `/cfg/config/common/hisiDefault.json`.
+
+| Model | File | Bytes | Configured input (NHWC) |
+|---|---|---:|---|
+| Face detector | `R20220424FFD_HorVer_sigma377.sim` | 293,440 | `1 × 256 × 256 × 3` |
+| Landscape part detector | `R20230228PD_sigma_377.sim` | 1,584,320 | `1 × 224 × 416 × 3` |
+| Portrait part detector | `R20240517PDVERT_sigma377.sim` | 1,591,552 | `1 × 416 × 224 × 3` |
+| Hand-pose model | `Release20230731HPE96_sigma377.sim` | 1,047,936 | `1 × 96 × 96 × 3` |
+
+The bundled detector test programs are 32-bit ARM executables and reference the SigmaStar MI IPU API and `/dev/mi_ipu`. SigmaStar documents a PC simulator for its float, fixed-point and offline model formats. Compatibility with the Meet SE 2's SSC377 model files and successful host inference remain unverified. [SigmaStar PC simulator documentation](https://git.sigmastar.com.cn/html/sgs_docs/D3/NLSSV01C12/platform/IPU_Toolchain/IPU_Sigdoc_New_EN/docs/module/3_Simulate/Simulate.html)
+
+### Console interface inventory
+
+- The kernel device tree enables the first SoC UART and names `ttyS0` as the Linux console at 115200 baud. The U-Boot configuration also selects serial I/O at 115200 baud. Both `root` and `updater` have a `ttyS0` login entry in `/etc/inittab`. The connector, electrical levels and access procedure were not verified.
+- The live webcam advertises a single USB configuration with UVC video and USB audio. Rechecking the firmware update, Auto Orientation and High-Resolution Mode captures found the same webcam interface classes and, during the update, an MTP/PTP interface. None of the captured configurations advertised USB serial or a USB network adapter.
+- On a cold power-up, kernel USB monitoring recorded one device addition at `3564:ff09` and the four normal video and audio interfaces. No second enumeration or additional interface appeared in the next 36 seconds. The Linux descriptor cache confirmed one configuration. This test observes interfaces that enumerate on the host during an ordinary power-up.
+- Both firmware images include SSH and Telnet startup scripts. Their presence establishes what ships in the firmware. Runtime reachability on this model remains unverified.

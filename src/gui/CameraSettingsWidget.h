@@ -138,6 +138,9 @@ private:
     QCheckBox *m_hdrCheckBox;
     QCheckBox *m_highResolutionModeCheckBox;
     QCheckBox *m_cameraAutoOrientationCheckBox;
+    QWidget *m_statusLightRow;
+    QCheckBox *m_statusLightCheckBox;
+    QSpinBox *m_statusLightBrightnessSpinBox;
     QWidget *m_fovRow;
     QComboBox *m_fovComboBox;
     QCheckBox *m_faceAECheckBox;

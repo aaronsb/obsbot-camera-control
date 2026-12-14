@@ -58,6 +58,32 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
             updateMeetSe2AdvancedControls(m_controller->getCurrentState());
     });
 
+    m_statusLightRow = new QWidget(m_advancedGroupBox);
+    auto *statusLightLayout = new QHBoxLayout(m_statusLightRow);
+    statusLightLayout->setContentsMargins(0, 0, 0, 0);
+    m_statusLightCheckBox = new QCheckBox(tr("Camera Status Light"), m_statusLightRow);
+    statusLightLayout->addWidget(m_statusLightCheckBox);
+    auto *statusLightBrightnessLabel = new QLabel(tr("Brightness"), m_statusLightRow);
+    m_statusLightBrightnessSpinBox = new QSpinBox(m_statusLightRow);
+    m_statusLightBrightnessSpinBox->setRange(1, 3);
+    m_statusLightBrightnessSpinBox->setValue(2);
+    m_statusLightBrightnessSpinBox->setKeyboardTracking(false);
+    m_statusLightBrightnessSpinBox->setAccessibleName(tr("Camera status light brightness"));
+    statusLightBrightnessLabel->setBuddy(m_statusLightBrightnessSpinBox);
+    statusLightLayout->addWidget(statusLightBrightnessLabel);
+    statusLightLayout->addWidget(m_statusLightBrightnessSpinBox);
+    statusLightLayout->addStretch();
+    m_statusLightRow->hide();
+    groupLayout->addWidget(m_statusLightRow);
+    connect(m_statusLightCheckBox, &QCheckBox::clicked, this, [this](bool enabled) {
+        if (!m_controller->setMeetSe2StatusLightLevel(enabled ? m_statusLightBrightnessSpinBox->value() : 0))
+            updateMeetSe2AdvancedControls(m_controller->getCurrentState());
+    });
+    connect(m_statusLightBrightnessSpinBox, &QSpinBox::valueChanged, this, [this](int level) {
+        if (!m_controller->setMeetSe2StatusLightLevel(level))
+            updateMeetSe2AdvancedControls(m_controller->getCurrentState());
+    });
+
     // FOV
     m_fovRow = new QWidget(m_advancedGroupBox);
     QHBoxLayout *fovLayout = new QHBoxLayout(m_fovRow);
@@ -676,6 +702,7 @@ void CameraSettingsWidget::refreshV4l2ImageControls()
     m_sleepGroupBox->hide();
     m_highResolutionModeCheckBox->hide();
     m_cameraAutoOrientationCheckBox->hide();
+    m_statusLightRow->hide();
     const QSignalBlocker exposureBlocker(m_exposureModeCombo);
     const QSignalBlocker shutterBlocker(m_shutterTimeSpinBox);
     const QSignalBlocker frequencyBlocker(m_powerLineFrequencyCombo);
@@ -789,8 +816,17 @@ void CameraSettingsWidget::updateMeetSe2AdvancedControls(const CameraController:
     m_highResolutionModeCheckBox->setChecked(state.meetSe2HighResolutionMode.value_or(false));
     m_cameraAutoOrientationCheckBox->setVisible(state.meetSe2AutoOrientation.has_value());
     m_cameraAutoOrientationCheckBox->setChecked(state.meetSe2AutoOrientation.value_or(false));
+    const QSignalBlocker statusLightBlocker(m_statusLightCheckBox);
+    const QSignalBlocker statusLightBrightnessBlocker(m_statusLightBrightnessSpinBox);
+    const int lightLevel = state.meetSe2StatusLightLevel.value_or(0);
+    m_statusLightRow->setVisible(state.meetSe2StatusLightLevel.has_value());
+    m_statusLightCheckBox->setChecked(lightLevel > 0);
+    m_statusLightBrightnessSpinBox->setEnabled(lightLevel > 0);
+    if (lightLevel > 0)
+        m_statusLightBrightnessSpinBox->setValue(lightLevel);
     m_advancedGroupBox->setVisible(!m_controller->isV4l2Only() || m_controller->hasV4l2HDR() ||
-                                  state.meetSe2HighResolutionMode || state.meetSe2AutoOrientation);
+                                  state.meetSe2HighResolutionMode || state.meetSe2AutoOrientation ||
+                                  state.meetSe2StatusLightLevel);
 }
 
 void CameraSettingsWidget::updateMicrophoneControls(const CameraController::CameraState &state)

@@ -143,6 +143,8 @@ V4l2Backend::MeetSe2Controls readMeetSe2Controls(int fd)
     controls.autoSleepSeconds = timeout < 0x8000 ? timeout : timeout - 0x10000;
     if (status[0x10] <= 1)
         controls.microphoneDuringSleep = status[0x10] != 0;
+    if (status[0x21] <= 3)
+        controls.statusLightLevel = status[0x21];
     const uint8_t distance = status[0x22] & 0x0f;
     if (distance <= static_cast<uint8_t>(V4l2Backend::MeetSe2RadioDistance::Far))
         controls.radioDistance = static_cast<V4l2Backend::MeetSe2RadioDistance>(distance);
@@ -492,6 +494,22 @@ int V4l2Backend::setMeetSe2RadioDistance(MeetSe2RadioDistance distance) const
 int V4l2Backend::setMeetSe2MicrophoneEnabled(bool enabled) const
 {
     return setMeetSe2ByteControl(0x1c, static_cast<uint8_t>(enabled));
+}
+
+int V4l2Backend::setMeetSe2StatusLightLevel(int level) const
+{
+    if (level < 0 || level > 3)
+        return -EINVAL;
+    const int result = setMeetSe2ByteControl(0x1a, static_cast<uint8_t>(level));
+    if (result != 0)
+        return result;
+
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (getMeetSe2Controls().statusLightLevel == level)
+            return 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return -EIO;
 }
 
 int V4l2Backend::setMeetSe2HighResolutionMode(bool enabled) const

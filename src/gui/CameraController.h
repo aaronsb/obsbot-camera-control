@@ -50,6 +50,7 @@ public:
         std::optional<bool> meetSe2MicrophoneEnabled;
         std::optional<bool> meetSe2HighResolutionMode;
         std::optional<bool> meetSe2AutoOrientation;
+        std::optional<int> meetSe2StatusLightLevel;
         std::optional<bool> meetSe2Sleeping;
         std::optional<int> meetSe2AutoSleepSeconds;
         int meetSe2AutoSleepLimit = V4l2Backend::kMeetSe2LegacyAutoSleepLimit;
@@ -143,6 +144,7 @@ public:
     bool setMeetSe2MicrophoneEnabled(bool enabled);
     bool setMeetSe2HighResolutionMode(bool enabled);
     bool setMeetSe2AutoOrientation(bool enabled);
+    bool setMeetSe2StatusLightLevel(int level);
     bool setMeetSe2Sleeping(bool sleeping);
     bool setMeetSe2AutoSleepSeconds(int seconds);
     bool setMeetSe2MicrophoneDuringSleep(bool enabled);

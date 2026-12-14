@@ -1055,6 +1055,7 @@ void MainWindow::onCameraConnected(const CameraController::CameraInfo &info)
     bool v4l2Mode = m_controller->isV4l2Only();
     m_trackingWidget->setV4l2Mode(v4l2Mode);
     m_settingsWidget->setV4l2Mode(v4l2Mode);
+    m_settingsWidget->setAutoSleepSupported(m_controller->supportsAutoSleep());
 
     QTimer::singleShot(100, this, [this]() {
         if (m_isCameraSwitch) {

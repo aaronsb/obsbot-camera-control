@@ -439,6 +439,25 @@ bool CameraController::setAudioAutoGain(bool enabled)
     return success;
 }
 
+bool CameraController::setAutoSleepTime(int seconds)
+{
+    if (!m_connected || !supportsAutoSleep()) return false;
+
+    // The camera keeps the timer itself, so it applies whether or not this
+    // app is running. 0 turns auto sleep off.
+    const int value = std::clamp(seconds, 0, 65535);
+    bool success = executeCommand(value > 0 ? "Enable Auto Sleep" : "Disable Auto Sleep", [this, value]() {
+        return m_device->cameraSetSuspendTimeU(value);
+    });
+
+    if (success) {
+        m_currentState.autoSleepSeconds = value;
+        emit stateChanged(m_currentState);
+    }
+
+    return success;
+}
+
 bool CameraController::setPanTilt(double pan, double tilt)
 {
     if (!m_connected) return false;
@@ -799,6 +818,13 @@ void CameraController::updateState()
     m_currentState.autoFramingEnabled = (m_currentState.aiMode != Device::AiWorkModeNone);
     m_currentState.trackSpeedMode = status.tiny.ai_tracker_speed;
     m_currentState.audioAutoGainEnabled = status.tiny.audio_auto_gain;
+    if (supportsAutoSleep()) {
+        // Meet and Meet 4K report through the meet member of the status union.
+        const bool meetLayout = m_cameraInfo.productType == ObsbotProdMeet ||
+                                m_cameraInfo.productType == ObsbotProdMeet4k;
+        m_currentState.autoSleepSeconds = meetLayout ? status.meet.auto_sleep_time
+                                                     : status.tiny.auto_sleep_time;
+    }
 
     // Image controls - read current values from camera
     // Note: Preserve auto mode flags - camera doesn't have concept of "auto" for these
@@ -1011,6 +1037,26 @@ bool CameraController::hasGimbal() const
         return true;
     default:
         return false;  // Meet family, unknown models, V4L2-only
+    }
+}
+
+bool CameraController::supportsAutoSleep() const
+{
+    if (!m_connected || m_v4l2Only) return false;
+
+    // The models the SDK documents for cameraSetSuspendTimeU().
+    switch (m_cameraInfo.productType) {
+    case ObsbotProdTiny:
+    case ObsbotProdTiny4k:
+    case ObsbotProdTiny2:
+    case ObsbotProdTiny2Lite:
+    case ObsbotProdMeet:
+    case ObsbotProdMeet4k:
+    case ObsbotProdMeet2:
+    case ObsbotProdMeetSE:
+        return true;
+    default:
+        return false;
     }
 }
 

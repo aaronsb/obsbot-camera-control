@@ -1,0 +1,2 @@
+# Allow the active local desktop user to open the Meet SE 2 USB stream.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="3564", ATTR{idProduct}=="ff09", TAG+="uaccess"

@@ -3,10 +3,21 @@
 #include <sstream>
 #include <iostream>
 #include <cstdlib>
+#include <cmath>
+#include <stdexcept>
 #include <unordered_set>
 #include <algorithm>
 #include <sys/stat.h>
 #include <sys/types.h>
+
+static double parsePosition(const std::string &value)
+{
+    size_t consumed = 0;
+    const double position = std::stod(value, &consumed);
+    if (consumed != value.size() || !std::isfinite(position))
+        throw std::invalid_argument("Invalid camera position");
+    return position;
+}
 
 Config::Config()
     : m_savingEnabled(true)
@@ -32,6 +43,7 @@ void Config::setDefaults()
     // AI / Tracking defaults
     m_settings.aiMode = 0;            // AiWorkModeNone
     m_settings.aiSubMode = 0;         // AiSubModeNormal
+    m_settings.meetSe2FramingMode = MeetSe2FramingMode::UpperBody;
     m_settings.autoZoom = false;
     m_settings.trackSpeed = 2;        // AiTrackSpeedStandard
 
@@ -44,7 +56,16 @@ void Config::setDefaults()
     m_settings.saturation = 128;
     m_settings.whiteBalance = 0;      // Auto
     m_settings.whiteBalanceKelvin = 5000;
+    m_settings.v4l2RedBalance.reset();
+    m_settings.v4l2BlueBalance.reset();
     m_settings.focus = -1;            // Auto focus
+    m_settings.v4l2ExposureMode.reset();
+    m_settings.v4l2ShutterTime.reset();
+    m_settings.v4l2PowerLineFrequency.reset();
+    m_settings.v4l2Gain.reset();
+    m_settings.v4l2Sharpness.reset();
+    m_settings.v4l2BacklightCompensation.reset();
+    m_settings.v4l2Hue.reset();
 
     // Audio defaults
     m_settings.audioAutoGain = true;
@@ -181,6 +202,7 @@ bool Config::load(std::vector<ValidationError> &errors)
     const std::unordered_set<std::string> optionalKeys = {
         "ai_mode",
         "ai_sub_mode",
+        "meet_se2_framing_mode",
         "auto_zoom",
         "track_speed",
         "audio_auto_gain",
@@ -189,7 +211,16 @@ bool Config::load(std::vector<ValidationError> &errors)
         "virtual_camera_device",
         "virtual_camera_resolution",
         "white_balance_kelvin",
+        "v4l2_red_balance",
+        "v4l2_blue_balance",
         "focus",
+        "v4l2_exposure_mode",
+        "v4l2_shutter_time",
+        "v4l2_power_line_frequency",
+        "v4l2_gain",
+        "v4l2_sharpness",
+        "v4l2_backlight_compensation",
+        "v4l2_hue",
         "snapshot_directory"
     };
 
@@ -278,7 +309,7 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
                 return true;
             } else if (suffix == "pan") {
                 try {
-                    double pan = std::stod(value);
+                    double pan = parsePosition(value);
                     if (pan < -1.0 || pan > 1.0) {
                         addError(InvalidValue, base + "pan must be between -1.0 and 1.0");
                         return false;
@@ -291,7 +322,7 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
                 return true;
             } else if (suffix == "tilt") {
                 try {
-                    double tilt = std::stod(value);
+                    double tilt = parsePosition(value);
                     if (tilt < -1.0 || tilt > 1.0) {
                         addError(InvalidValue, base + "tilt must be between -1.0 and 1.0");
                         return false;
@@ -304,7 +335,7 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
                 return true;
             } else if (suffix == "zoom") {
                 try {
-                    double zoom = std::stod(value);
+                    double zoom = parsePosition(value);
                     if (zoom < 1.0 || zoom > 2.0) {
                         addError(InvalidValue, base + "zoom must be between 1.0 and 2.0");
                         return false;
@@ -322,6 +353,17 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
     if (key == "face_tracking") {
         if (!parseBool(value, m_settings.faceTracking)) {
             addError(InvalidValue, "face_tracking must be true/false or enabled/disabled");
+            return false;
+        }
+    } else if (key == "meet_se2_framing_mode") {
+        if (value == "group")
+            m_settings.meetSe2FramingMode = MeetSe2FramingMode::Group;
+        else if (value == "close_up")
+            m_settings.meetSe2FramingMode = MeetSe2FramingMode::Single;
+        else if (value == "upper_body")
+            m_settings.meetSe2FramingMode = MeetSe2FramingMode::UpperBody;
+        else {
+            addError(InvalidValue, "meet_se2_framing_mode must be group, close_up, or upper_body");
             return false;
         }
     } else if (key == "hdr") {
@@ -352,7 +394,7 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
         }
     } else if (key == "zoom") {
         try {
-            double zoom = std::stod(value);
+            double zoom = parsePosition(value);
             if (zoom == 0.0) {
                 m_settings.zoom = 0.0;
             } else if (zoom < 1.0 || zoom > 2.0) {
@@ -367,7 +409,7 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
         }
     } else if (key == "pan") {
         try {
-            double pan = std::stod(value);
+            double pan = parsePosition(value);
             if (pan < -1.0 || pan > 1.0) {
                 addError(InvalidValue, "pan must be between -1.0 and 1.0");
                 return false;
@@ -379,7 +421,7 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
         }
     } else if (key == "tilt") {
         try {
-            double tilt = std::stod(value);
+            double tilt = parsePosition(value);
             if (tilt < -1.0 || tilt > 1.0) {
                 addError(InvalidValue, "tilt must be between -1.0 and 1.0");
                 return false;
@@ -509,8 +551,10 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
             m_settings.whiteBalance = 11;
         } else if (value == "manual" || value == "255") {
             m_settings.whiteBalance = 255;
+        } else if (value == "manual_channels") {
+            m_settings.whiteBalance = kManualWhiteBalanceChannels;
         } else {
-            addError(InvalidValue, "white_balance must be auto/daylight/fluorescent/tungsten/flash/fine/cloudy/shade/manual or numeric");
+            addError(InvalidValue, "white_balance must be auto/daylight/fluorescent/tungsten/flash/fine/cloudy/shade/manual/manual_channels or numeric");
             return false;
         }
     } else if (key == "white_balance_kelvin") {
@@ -541,6 +585,41 @@ bool Config::parseLine(const std::string &line, int lineNumber, std::vector<Vali
             }
         } catch (...) {
             addError(InvalidValue, "focus must be an integer between 0 and 100");
+            return false;
+        }
+    } else if (key == "v4l2_exposure_mode" || key == "v4l2_shutter_time" ||
+               key == "v4l2_power_line_frequency" || key == "v4l2_gain" ||
+               key == "v4l2_sharpness" || key == "v4l2_backlight_compensation" || key == "v4l2_hue" ||
+               key == "v4l2_red_balance" || key == "v4l2_blue_balance") {
+        try {
+            size_t consumed = 0;
+            const int number = std::stoi(value, &consumed);
+            const bool menuValue = key == "v4l2_exposure_mode" || key == "v4l2_power_line_frequency";
+            if (consumed != value.size() || (key != "v4l2_hue" && number < 0) ||
+                (menuValue && number > 3) || (key == "v4l2_shutter_time" && number == 0)) {
+                addError(InvalidValue, key + " is out of range");
+                return false;
+            }
+            if (key == "v4l2_exposure_mode")
+                m_settings.v4l2ExposureMode = number;
+            else if (key == "v4l2_shutter_time")
+                m_settings.v4l2ShutterTime = number;
+            else if (key == "v4l2_power_line_frequency")
+                m_settings.v4l2PowerLineFrequency = number;
+            else if (key == "v4l2_gain")
+                m_settings.v4l2Gain = number;
+            else if (key == "v4l2_sharpness")
+                m_settings.v4l2Sharpness = number;
+            else if (key == "v4l2_backlight_compensation")
+                m_settings.v4l2BacklightCompensation = number;
+            else if (key == "v4l2_hue")
+                m_settings.v4l2Hue = number;
+            else if (key == "v4l2_red_balance")
+                m_settings.v4l2RedBalance = number;
+            else
+                m_settings.v4l2BlueBalance = number;
+        } catch (...) {
+            addError(InvalidValue, key + " must be an integer");
             return false;
         }
     } else if (key == "audio_auto_gain") {
@@ -733,6 +812,15 @@ bool Config::save()
     file << "# Enable automatic face tracking\n";
     file << "face_tracking=" << (m_settings.faceTracking ? "enabled" : "disabled") << "\n\n";
 
+    file << "# Meet SE 2 auto-framing mode (group/close_up/upper_body)\n";
+    file << "meet_se2_framing_mode=";
+    switch (m_settings.meetSe2FramingMode) {
+        case MeetSe2FramingMode::Group: file << "group"; break;
+        case MeetSe2FramingMode::Single: file << "close_up"; break;
+        case MeetSe2FramingMode::UpperBody: file << "upper_body"; break;
+    }
+    file << "\n\n";
+
     file << "# High Dynamic Range\n";
     file << "hdr=" << (m_settings.hdr ? "enabled" : "disabled") << "\n\n";
 
@@ -783,7 +871,7 @@ bool Config::save()
     file << "# Saturation (0-255, default 128)\n";
     file << "saturation=" << m_settings.saturation << "\n\n";
 
-    file << "# White Balance (auto/daylight/fluorescent/tungsten/flash/fine/cloudy/shade)\n";
+    file << "# White Balance (auto/daylight/fluorescent/tungsten/flash/fine/cloudy/shade/manual/manual_channels)\n";
     std::string wbStr;
     switch (m_settings.whiteBalance) {
         case 0: wbStr = "auto"; break;
@@ -795,14 +883,35 @@ bool Config::save()
         case 10: wbStr = "cloudy"; break;
         case 11: wbStr = "shade"; break;
         case 255: wbStr = "manual"; break;
+        case kManualWhiteBalanceChannels: wbStr = "manual_channels"; break;
         default: wbStr = "auto";
     }
     file << "white_balance=" << wbStr << "\n";
     file << "# Manual white balance temperature (Kelvin, only used when white_balance=manual)\n";
-    file << "white_balance_kelvin=" << m_settings.whiteBalanceKelvin << "\n\n";
+    file << "white_balance_kelvin=" << m_settings.whiteBalanceKelvin << "\n";
+    if (m_settings.v4l2RedBalance)
+        file << "v4l2_red_balance=" << *m_settings.v4l2RedBalance << "\n";
+    if (m_settings.v4l2BlueBalance)
+        file << "v4l2_blue_balance=" << *m_settings.v4l2BlueBalance << "\n";
+    file << "\n";
 
     file << "# Manual focus position (0-100, -1 = auto)\n";
     file << "focus=" << m_settings.focus << "\n\n";
+
+    if (m_settings.v4l2ExposureMode)
+        file << "v4l2_exposure_mode=" << *m_settings.v4l2ExposureMode << "\n";
+    if (m_settings.v4l2ShutterTime)
+        file << "v4l2_shutter_time=" << *m_settings.v4l2ShutterTime << "\n";
+    if (m_settings.v4l2PowerLineFrequency)
+        file << "v4l2_power_line_frequency=" << *m_settings.v4l2PowerLineFrequency << "\n";
+    if (m_settings.v4l2Gain)
+        file << "v4l2_gain=" << *m_settings.v4l2Gain << "\n";
+    if (m_settings.v4l2Sharpness)
+        file << "v4l2_sharpness=" << *m_settings.v4l2Sharpness << "\n";
+    if (m_settings.v4l2BacklightCompensation)
+        file << "v4l2_backlight_compensation=" << *m_settings.v4l2BacklightCompensation << "\n";
+    if (m_settings.v4l2Hue)
+        file << "v4l2_hue=" << *m_settings.v4l2Hue << "\n";
 
     for (size_t i = 0; i < m_settings.presets.size(); ++i) {
         const auto &preset = m_settings.presets[i];

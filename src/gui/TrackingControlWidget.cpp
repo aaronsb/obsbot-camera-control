@@ -34,6 +34,63 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     connect(m_trackingCheckBox, &QCheckBox::toggled, this, &TrackingControlWidget::onTrackingToggled);
     groupLayout->addWidget(m_trackingCheckBox);
 
+    m_meetSe2FramingRow = new QWidget(m_trackingGroupBox);
+    auto *framingLayout = new QHBoxLayout(m_meetSe2FramingRow);
+    framingLayout->setContentsMargins(0, 0, 0, 0);
+    auto *framingLabel = new QLabel(tr("Framing Mode"), m_meetSe2FramingRow);
+    m_meetSe2FramingCombo = new QComboBox(m_meetSe2FramingRow);
+    m_meetSe2FramingCombo->addItem(tr("Group"), static_cast<int>(MeetSe2FramingMode::Group));
+    m_meetSe2FramingCombo->addItem(tr("Single Close-Up"), static_cast<int>(MeetSe2FramingMode::Single));
+    m_meetSe2FramingCombo->addItem(tr("Upper Body"), static_cast<int>(MeetSe2FramingMode::UpperBody));
+    framingLabel->setBuddy(m_meetSe2FramingCombo);
+    framingLayout->addWidget(framingLabel);
+    framingLayout->addWidget(m_meetSe2FramingCombo, 1);
+    groupLayout->addWidget(m_meetSe2FramingRow);
+    m_meetSe2FramingRow->hide();
+    connect(m_meetSe2FramingCombo, &QComboBox::activated, this, [this]() {
+        if (!m_controller->setMeetSe2FramingMode(meetSe2FramingMode()))
+            setMeetSe2FramingMode(m_controller->getCurrentState().meetSe2FramingMode);
+    });
+
+    m_meetSe2FramingGestureCheckBox = new QCheckBox(tr("Enable Auto-Framing Gesture"), m_trackingGroupBox);
+    groupLayout->addWidget(m_meetSe2FramingGestureCheckBox);
+    m_meetSe2FramingGestureCheckBox->hide();
+
+    m_meetSe2ZoomGestureRow = new QWidget(m_trackingGroupBox);
+    auto *gestureZoomLayout = new QHBoxLayout(m_meetSe2ZoomGestureRow);
+    gestureZoomLayout->setContentsMargins(0, 0, 0, 0);
+    m_meetSe2ZoomGestureCheckBox = new QCheckBox(tr("Enable Zoom Gesture"), m_meetSe2ZoomGestureRow);
+    m_meetSe2GestureZoomAmount = new QDoubleSpinBox(m_meetSe2ZoomGestureRow);
+    m_meetSe2GestureZoomAmount->setRange(1.0, 4.0);
+    m_meetSe2GestureZoomAmount->setSingleStep(0.25);
+    m_meetSe2GestureZoomAmount->setSuffix(QStringLiteral("×"));
+    m_meetSe2GestureZoomAmount->setAccessibleName(tr("Gesture Zoom Amount"));
+    m_meetSe2GestureZoomAmount->setKeyboardTracking(false);
+    gestureZoomLayout->addWidget(m_meetSe2ZoomGestureCheckBox, 1);
+    gestureZoomLayout->addWidget(m_meetSe2GestureZoomAmount);
+    groupLayout->addWidget(m_meetSe2ZoomGestureRow);
+    m_meetSe2ZoomGestureRow->hide();
+
+    const auto applyGestureChange = [this](const V4l2Backend::MeetSe2GestureChange &change) {
+        if (!m_controller->setMeetSe2Gestures(change))
+            updateMeetSe2Gestures(m_controller->getCurrentState().meetSe2Gestures);
+    };
+    connect(m_meetSe2FramingGestureCheckBox, &QCheckBox::toggled, this, [applyGestureChange](bool enabled) {
+        V4l2Backend::MeetSe2GestureChange change;
+        change.autoFraming = enabled;
+        applyGestureChange(change);
+    });
+    connect(m_meetSe2ZoomGestureCheckBox, &QCheckBox::toggled, this, [applyGestureChange](bool enabled) {
+        V4l2Backend::MeetSe2GestureChange change;
+        change.zoomEnabled = enabled;
+        applyGestureChange(change);
+    });
+    connect(m_meetSe2GestureZoomAmount, &QDoubleSpinBox::valueChanged, this, [applyGestureChange](double zoom) {
+        V4l2Backend::MeetSe2GestureChange change;
+        change.zoomRatio = static_cast<uint16_t>(qRound(zoom * 100.0));
+        applyGestureChange(change);
+    });
+
     // Advanced controls container (Tiny 2 family)
     m_advancedContainer = new QWidget(this);
     QVBoxLayout *advancedLayout = new QVBoxLayout(m_advancedContainer);
@@ -162,17 +219,35 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     m_focusSlider->setEnabled(false);
     leftColumn->addLayout(focusLayout);
 
+    m_meetSe2FocusModeRow = new QWidget(this);
+    auto *focusModeLayout = new QHBoxLayout(m_meetSe2FocusModeRow);
+    focusModeLayout->setContentsMargins(0, 0, 0, 0);
+    auto *focusModeLabel = new QLabel(tr("Autofocus Mode"), m_meetSe2FocusModeRow);
+    m_meetSe2FocusModeCombo = new QComboBox(m_meetSe2FocusModeRow);
+    m_meetSe2FocusModeCombo->setAccessibleName(tr("Autofocus Mode"));
+    m_meetSe2FocusModeCombo->addItem(tr("Global"), false);
+    m_meetSe2FocusModeCombo->addItem(tr("Face"), true);
+    m_meetSe2FocusModeCombo->setToolTip(tr("Global uses the whole scene. Face prioritizes detected faces."));
+    focusModeLabel->setBuddy(m_meetSe2FocusModeCombo);
+    focusModeLayout->addWidget(focusModeLabel);
+    focusModeLayout->addWidget(m_meetSe2FocusModeCombo, 1);
+    leftColumn->addWidget(m_meetSe2FocusModeRow);
+    m_meetSe2FocusModeRow->hide();
+    connect(m_controller, &CameraController::cameraDisconnected, m_meetSe2FocusModeRow, &QWidget::hide);
+    connect(m_meetSe2FocusModeCombo, &QComboBox::activated, this, [this]() {
+        if (!m_controller->setMeetSe2FaceFocus(m_meetSe2FocusModeCombo->currentData().toBool()))
+            updateMeetSe2FocusMode(m_controller->getCurrentState().meetSe2FaceFocus);
+    });
+
     // Invert controls checkbox
     m_invertControlsCheckBox = new QCheckBox(tr("Invert controls"), this);
     m_invertControlsCheckBox->setStyleSheet("font-size: 10px;");
     leftColumn->addWidget(m_invertControlsCheckBox);
 
-    // Mirror checkbox — syncs with Creative FX horizontal flip
     m_mirrorCheckBox = new QCheckBox(tr("Mirror view"), this);
     m_mirrorCheckBox->setStyleSheet("font-size: 10px;");
-    connect(m_mirrorCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
-        emit mirrorToggled(checked);
-    });
+    m_mirrorCheckBox->setToolTip(tr("Apply the app's Creative FX horizontal flip."));
+    connect(m_mirrorCheckBox, &QCheckBox::toggled, this, &TrackingControlWidget::mirrorToggled);
     leftColumn->addWidget(m_mirrorCheckBox);
 
     leftColumn->addStretch();
@@ -208,6 +283,17 @@ void TrackingControlWidget::setAiMode(int mode)
         m_modeCombo->setCurrentIndex(idx);
     }
     updateTiny2Visibility();
+}
+
+void TrackingControlWidget::setMeetSe2FramingMode(MeetSe2FramingMode mode)
+{
+    QSignalBlocker blocker(m_meetSe2FramingCombo);
+    m_meetSe2FramingCombo->setCurrentIndex(m_meetSe2FramingCombo->findData(static_cast<int>(mode)));
+}
+
+MeetSe2FramingMode TrackingControlWidget::meetSe2FramingMode() const
+{
+    return static_cast<MeetSe2FramingMode>(m_meetSe2FramingCombo->currentData().toInt());
 }
 
 void TrackingControlWidget::setHumanSubMode(int subMode)
@@ -264,7 +350,12 @@ void TrackingControlWidget::onTrackingToggled(bool checked)
         m_controller->setAiMode(checked ? modeValue : Device::AiWorkModeNone, subMode);
     }
 
-    m_controller->enableAutoFraming(checked);
+    if (!m_controller->enableAutoFraming(checked) && m_controller->hasV4l2AutoFraming()) {
+        m_userInitiated = false;
+        setTrackingEnabled(m_controller->getCurrentState().autoFramingEnabled);
+        updatePTZControlsState();
+        return;
+    }
 
     // Update PTZ controls state (disable when auto-framing is on)
     updatePTZControlsState();
@@ -272,8 +363,43 @@ void TrackingControlWidget::onTrackingToggled(bool checked)
     m_commandTimer->start(1000);
 }
 
+void TrackingControlWidget::updateMeetSe2Gestures(const std::optional<V4l2Backend::MeetSe2GestureSettings> &settings)
+{
+    if (!settings)
+        return;
+
+    QSignalBlocker framingBlocker(m_meetSe2FramingGestureCheckBox);
+    QSignalBlocker zoomBlocker(m_meetSe2ZoomGestureCheckBox);
+    QSignalBlocker amountBlocker(m_meetSe2GestureZoomAmount);
+    m_meetSe2FramingGestureCheckBox->setChecked(settings->autoFraming);
+    m_meetSe2ZoomGestureCheckBox->setChecked(settings->zoomEnabled);
+    const double amount = settings->zoomRatio / 100.0;
+    if (m_meetSe2GestureZoomAmount->value() != amount)
+        m_meetSe2GestureZoomAmount->setValue(amount);
+}
+
+void TrackingControlWidget::updateMeetSe2FocusMode(std::optional<bool> faceFocus)
+{
+    m_meetSe2FocusModeRow->setVisible(faceFocus.has_value());
+    m_meetSe2FocusModeCombo->setEnabled(m_autoFocusCheckBox->isChecked());
+    if (faceFocus) {
+        const QSignalBlocker blocker(m_meetSe2FocusModeCombo);
+        m_meetSe2FocusModeCombo->setCurrentIndex(m_meetSe2FocusModeCombo->findData(*faceFocus));
+    }
+}
+
 void TrackingControlWidget::updateFromState(const CameraController::CameraState &state)
 {
+    updateMeetSe2Gestures(state.meetSe2Gestures);
+    if (m_controller->hasV4l2AutoFraming()) {
+        const int index = m_meetSe2FramingCombo->findData(static_cast<int>(MeetSe2FramingMode::Single));
+        const QString name = state.meetSe2PortraitRotation != 0 ? tr("Single Body") : tr("Single Close-Up");
+        if (m_meetSe2FramingCombo->itemText(index) != name) {
+            QSignalBlocker blocker(m_meetSe2FramingCombo);
+            m_meetSe2FramingCombo->setItemText(index, name);
+        }
+    }
+
     // Only update if:
     // 1. State differs from what's shown AND
     // 2. Not during user action AND
@@ -294,6 +420,8 @@ void TrackingControlWidget::updateFromState(const CameraController::CameraState 
     }
 
     if (!m_userInitiated && !commandInFlight && !isSettling) {
+        if (m_controller->hasV4l2AutoFraming())
+            setMeetSe2FramingMode(state.meetSe2FramingMode);
         updatePTZControlsState();
     }
 
@@ -353,6 +481,7 @@ void TrackingControlWidget::updateFromState(const CameraController::CameraState 
         m_autoFocusCheckBox->blockSignals(false);
         m_focusSlider->setEnabled(!state.autoFocusEnabled);
     }
+    updateMeetSe2FocusMode(state.meetSe2FaceFocus);
 
     // Sync focus slider from camera state (only when user isn't dragging)
     if (!m_focusSlider->isSliderDown() && !commandInFlight && !isSettling) {
@@ -567,17 +696,48 @@ void TrackingControlWidget::onAutoFocusToggled(bool checked)
     m_commandTimer->start(1000);
 }
 
-void TrackingControlWidget::setV4l2Mode(bool v4l2Only)
+void TrackingControlWidget::setV4l2Mode(bool v4l2Only, bool autoFramingSupported)
 {
-    m_trackingGroupBox->setVisible(!v4l2Only);
+    m_trackingGroupBox->setVisible(!v4l2Only || autoFramingSupported);
+    m_meetSe2FramingRow->setVisible(autoFramingSupported);
 }
 
-void TrackingControlWidget::setMirrored(bool mirrored)
+void TrackingControlWidget::updateAutoFramingAvailability(bool frameRateLimited, bool previewSettling)
 {
-    // Sync checkbox without re-emitting mirrorToggled
-    if (m_mirrorCheckBox->isChecked() != mirrored) {
-        m_mirrorCheckBox->blockSignals(true);
-        m_mirrorCheckBox->setChecked(mirrored);
-        m_mirrorCheckBox->blockSignals(false);
-    }
+    const bool enabled = !frameRateLimited && !previewSettling;
+    m_trackingCheckBox->setEnabled(enabled);
+    m_meetSe2FramingCombo->setEnabled(enabled);
+    const bool hasGestures = m_controller->hasMeetSe2Gestures();
+    const bool gestureSettling = m_controller->isMeetSe2AutoFramingGestureSettling();
+    const bool canChangeGestures = enabled && !gestureSettling;
+    m_meetSe2FramingGestureCheckBox->setVisible(hasGestures);
+    m_meetSe2ZoomGestureRow->setVisible(hasGestures);
+    m_meetSe2FramingGestureCheckBox->setEnabled(canChangeGestures);
+    m_meetSe2ZoomGestureCheckBox->setEnabled(canChangeGestures);
+    m_meetSe2GestureZoomAmount->setEnabled(canChangeGestures && m_meetSe2ZoomGestureCheckBox->isChecked());
+    QString tooltip;
+    if (frameRateLimited)
+        tooltip = tr("Select a standard preview format to change auto-framing.");
+    else if (previewSettling)
+        tooltip = tr("Wait for the camera to finish applying settings.");
+    m_trackingCheckBox->setToolTip(tooltip);
+    m_meetSe2FramingCombo->setToolTip(tooltip);
+    if (frameRateLimited)
+        tooltip = tr("Select a standard preview format to change gesture settings.");
+    else if (gestureSettling)
+        tooltip = tr("Wait for the camera to finish applying settings.");
+    m_meetSe2FramingGestureCheckBox->setToolTip(tooltip.isEmpty()
+        ? tr("Raise an open palm beside your face to turn auto-framing on or off.") : tooltip);
+    m_meetSe2ZoomGestureCheckBox->setToolTip(tooltip.isEmpty()
+        ? tr("Make an L with your thumb and index finger to toggle zoom when auto-framing is off.") : tooltip);
+    m_meetSe2GestureZoomAmount->setToolTip(tooltip.isEmpty() ? tr("Gesture zoom amount") : tooltip);
+}
+
+void TrackingControlWidget::setMirrored(bool mirrored, bool cameraMirrorAvailable)
+{
+    const QSignalBlocker blocker(m_mirrorCheckBox);
+    m_mirrorCheckBox->setText(cameraMirrorAvailable ? tr("Mirror camera output") : tr("Mirror view"));
+    m_mirrorCheckBox->setToolTip(cameraMirrorAvailable ? tr("Flip the video the camera sends to all apps.")
+                                                       : tr("Apply the app's Creative FX horizontal flip."));
+    m_mirrorCheckBox->setChecked(mirrored);
 }

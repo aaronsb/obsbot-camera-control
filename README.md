@@ -69,6 +69,7 @@ OBSBOT cameras have excellent Linux UVC support, but lack native control softwar
 | **OBSBOT Tiny 2 Lite** | Partial | Detection works. Preview device path needs SDK fix. ([#8](https://github.com/aaronsb/obsbot-camera-control/issues/8)) |
 | **OBSBOT Tiny 4K** | Partial | PTZ, HDR, manual image controls work. Auto-framing and face AE/focus don't. ([#13](https://github.com/aaronsb/obsbot-camera-control/issues/13), [#7](https://github.com/aaronsb/obsbot-camera-control/issues/7)) |
 | **OBSBOT Meet SE** | Partial | Basic compatibility confirmed. ([#9](https://github.com/aaronsb/obsbot-camera-control/issues/9)) |
+| **OBSBOT Meet SE 2** | Partial | V4L2 controls, landscape and portrait auto-framing, HDR through 60 fps, and direct USB preview at 1080p/100 fps and 720p/120 or 150 fps. |
 | **OBSBOT Meet Flip** | Partial | Connects and controls work on firmware 4.5.3.3. Needs SDK v2.1.0_8; older SDKs never get a reply to the first handshake. |
 
 The SDK also lists: Tiny (original), Tiny SE, Meet (original), Meet 4K, Me, Tail Air, Tail 2, Tail 2S, HDMI Box, NDI Box. These are untested — if you have one, [open a compatibility report](https://github.com/aaronsb/obsbot-camera-control/issues/new?template=device_compatibility.md).
@@ -149,7 +150,44 @@ The build script automatically:
 - If another app is using the camera, you'll see a warning with the process name
 - Close the blocking application and try again
 - Preview automatically disabled when window is hidden/minimized
-- Use the **Filter** controls above the preview to apply GPU shaders (None, Grayscale, Sepia, Invert, Warm, Cool) and tune their intensity. Changes appear instantly in the preview and in the virtual camera stream.
+- Use **Creative FX** to adjust color, brightness, blur and other effects on the host. The changes appear in the app preview, snapshots and virtual camera output. The direct OBS USB source receives the camera image before these effects.
+
+For the **OBSBOT Meet SE 2**, select **1920 × 1080 @ 100 fps (USB)** or **1280 × 720 @ 120 or 150 fps (USB)** in **Preview Quality**. These modes take exclusive access to the webcam’s USB streaming interface while preview is running. Stop preview or select a standard format to release it.
+
+The USB negotiation, Extension Unit observations, and remaining Linux feature gaps are documented in the [Meet SE 2 protocol and porting notes](docs/MEET-SE-2-PROTOCOL.md).
+
+For HDR on the Meet SE 2, use **Camera Image → HDR (High Dynamic Range)** with a mode at 60 fps or below. The camera retains its HDR setting during high-frame-rate USB preview.
+
+In **Camera Image → Advanced Camera Settings**, turn **High-Resolution Mode** off to use the direct USB modes above 60 fps. Changing this setting restarts the webcam. **Camera Auto Orientation** controls the camera's upside-down correction. The preview's **Lock rotation** controls host rotation separately.
+
+In **Face Tracking**, use **Enable Auto-Framing** and choose **Group**, **Upper Body**, or **Single Close-Up**. When the camera is rotated to portrait, **Single Close-Up** becomes **Single Body**. The app remembers the selection and defaults to **Upper Body**. Select a standard preview format to change framing and allow a few seconds for the camera to settle.
+
+The app rotates Meet SE 2 preview and snapshot images upright when the camera is turned to either portrait side. Use **Lock rotation** next to the preview status to keep the current image orientation, including in a popped-out preview.
+
+In **Camera Image → Image Controls**, switch **Exposure** to **Manual** to adjust **Shutter** in milliseconds. Use **Anti-flicker** to match the lighting’s power frequency. The app shows the modes and frequencies the Linux driver advertises.
+
+In **Camera Image → Sleep**, use **Sleep Camera** or **Wake Camera** to switch between live video and the camera's sleep image. Set **Auto Sleep** in hours, minutes and seconds, up to **18 h 12 min 15 s** with the 32-bit timer. You can edit the duration while Auto Sleep is off. The camera can sleep sooner when a video stream closes. **Keep microphone active during sleep** controls whether the built-in microphone supplies audio in sleep mode while USB audio is enabled.
+
+The Arch package installs a camera-specific udev rule for the active desktop user. For a local build, install the rule if the app reports that it needs USB access, then reconnect the camera.
+
+```bash
+sudo install -Dm644 resources/udev/70-obsbot-meet-se-2.rules /etc/udev/rules.d/70-obsbot-meet-se-2.rules
+sudo udevadm control --reload-rules
+```
+
+### Direct Meet SE 2 source for OBS Studio
+
+The optional **OBSBOT Meet SE 2 (USB)** video source opens the webcam directly at 1080p100, 720p120 or 720p150. It requires a native Linux OBS Studio installation with the matching libobs development files and the same USB access as the GUI preview. To build and install it for the current user:
+
+```bash
+cmake -S . -B build -DOBSBOT_BUILD_OBS_SOURCE=ON
+cmake --build build --target obsbot-meet-se2
+install -Dm755 build/obsbot-meet-se2.so "${XDG_CONFIG_HOME:-$HOME/.config}/obs-studio/plugins/obsbot-meet-se2/bin/64bit/obsbot-meet-se2.so"
+```
+
+In OBS, add **OBSBOT Meet SE 2 (USB)**, select the capture mode, and set the OBS project frame rate to match for high-rate output. **Auto Rotate** is on by default and follows both portrait directions. Turn it off in the source properties to use the camera's raw orientation. Add the webcam microphone separately as an audio input.
+
+If the camera is busy or disconnects while the source is visible, OBS retries on the same USB port and resumes the selected mode once the camera is available. Close the app’s preview to release the camera if it is busy. Hiding the source in all views releases the stream and stops retries. [OBS plugin installation guide](https://obsproject.com/kb/plugins-guide)
 
 ### Virtual Camera
 - Packages ship the systemd unit and modprobe configuration needed for a virtual camera, but they are **not** enabled automatically.
@@ -250,7 +288,8 @@ When window is shown/restored:
 ## Troubleshooting
 
 ### Camera not detected
-- Check USB connection: `lsof /dev/video0` (adjust device number)
+- Check whether Linux sees the camera with `v4l2-ctl --list-devices`.
+- For a Meet SE 2, run `obsbot-gui` (or `./bin/obsbot-gui` from a source build) and wait for the V4L2 connection. The CLI also supports this model through V4L2.
 - Verify udev permissions: User should be in `video` group
 - Check kernel messages: `dmesg | grep -i video`
 
@@ -283,7 +322,7 @@ A CLI tool is also included for automation/scripting:
 ./obsbot-cli
 ```
 
-See CLI help for available commands.
+On the Meet SE 2, the default command applies the saved camera settings through V4L2. Use `obsbot-cli -i` for interactive framing, zoom, pan/tilt, HDR, focus and status.
 
 ## Project Structure
 

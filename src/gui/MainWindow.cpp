@@ -173,6 +173,10 @@ MainWindow::MainWindow(QWidget *parent)
             this, &MainWindow::onCameraConnected);
     connect(m_controller, &CameraController::cameraDisconnected,
             this, &MainWindow::onCameraDisconnected);
+    connect(m_controller, &CameraController::meetSe2RestartStarted,
+            this, &MainWindow::onMeetSe2RestartStarted);
+    connect(m_controller, &CameraController::meetSe2RestartFinished,
+            this, &MainWindow::onMeetSe2RestartFinished);
     connect(m_controller, &CameraController::stateChanged,
             this, &MainWindow::onStateChanged);
     connect(m_controller, &CameraController::commandFailed,
@@ -182,8 +186,28 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_virtualCameraStreamer, &VirtualCameraStreamer::errorOccurred,
             this, &MainWindow::onVirtualCameraError);
 
+    m_meetSe2PreviewSettleTimer.setSingleShot(true);
+    m_meetSe2PreviewSettleTimer.setInterval(3000);
+    connect(&m_meetSe2PreviewSettleTimer, &QTimer::timeout, this, &MainWindow::finishMeetSe2PreviewSettling);
+    m_meetSe2OrientationTimer.setInterval(250);
+    connect(&m_meetSe2OrientationTimer, &QTimer::timeout, m_controller, &CameraController::pollMeetSe2Orientation);
+
     setupUI();
     setupTrayIcon();
+    connect(m_controller, &CameraController::meetSe2HdrChanged,
+            m_previewWidget, &CameraPreviewWidget::waitForMeetSe2HdrChange);
+
+    // Qt and desktop camera services can still be enumerating the new USB device.
+    m_resumePreviewTimer.setInterval(750);
+    connect(&m_resumePreviewTimer, &QTimer::timeout, this, [this] {
+        if (m_resumePreviewDeadline.hasExpired() || !m_controller->isConnected()) {
+            m_resumePreviewTimer.stop();
+            return;
+        }
+        if (!m_previewToggleButton->isChecked())
+            m_previewToggleButton->setChecked(true);
+    });
+    connect(m_previewToggleButton, &QPushButton::clicked, &m_resumePreviewTimer, &QTimer::stop);
 
     // Load configuration
     loadConfiguration();
@@ -215,6 +239,7 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow()
 {
+    m_previewWidget->disconnect(this);
     // Save config on exit
     if (m_controller->isConnected()) {
         m_controller->saveConfig();
@@ -419,9 +444,15 @@ void MainWindow::setupUI()
     m_effectsWidget = new VideoEffectsWidget(this);
     connect(m_effectsWidget, &VideoEffectsWidget::effectsChanged,
             this, &MainWindow::onVideoEffectsChanged);
-    // Mirror checkbox in tracking tab syncs with Creative FX horizontal flip
     connect(m_trackingWidget, &TrackingControlWidget::mirrorToggled,
             this, [this](bool mirrored) {
+                if (m_cameraMirror.has_value()) {
+                    if (!m_controller->setMeetSe2Mirror(mirrored)) {
+                        updateCameraMirror(m_controller->getCurrentState().meetSe2Mirror);
+                        onVideoEffectsChanged(m_effectsWidget->settings());
+                    }
+                    return;
+                }
                 auto settings = m_effectsWidget->settings();
                 settings.horizontalFlip = mirrored;
                 m_effectsWidget->applySettings(settings);
@@ -555,6 +586,8 @@ void MainWindow::setupUI()
             this, &MainWindow::onPreviewStarted);
     connect(m_previewWidget, &CameraPreviewWidget::previewFailed,
             this, &MainWindow::onPreviewFailed);
+    connect(m_previewWidget, &CameraPreviewWidget::previewStateChanged,
+            this, &MainWindow::onPreviewStateChanged);
     connect(m_previewWidget, &CameraPreviewWidget::preferredFormatChanged,
             this, &MainWindow::onPreviewFormatChanged);
     connect(m_snapshotButton, &QPushButton::clicked, this, [this]() {
@@ -927,6 +960,47 @@ void MainWindow::updatePreviewControls()
     }
 }
 
+void MainWindow::onPreviewStateChanged(bool enabled)
+{
+    if (!enabled)
+        m_meetSe2OrientationTimer.stop();
+
+    const bool hasAutoFraming = m_controller->hasV4l2AutoFraming();
+    const bool meetSe2 = m_controller->hasV4l2HDR() || hasAutoFraming;
+    const bool fastPreview = meetSe2 && m_previewWidget->isHighFrameRatePreviewActive();
+    if (fastPreview && hasAutoFraming)
+        m_meetSe2FramingNeedsRestore = true;
+    if (meetSe2 && !fastPreview) {
+        // Give the firmware time to finish stopping or starting the standard stream.
+        m_meetSe2PreviewSettleTimer.start();
+    }
+    updateMeetSe2ControlAvailability();
+}
+
+void MainWindow::updateMeetSe2ControlAvailability()
+{
+    const bool fastPreview = m_previewWidget->isHighFrameRatePreviewActive();
+    const bool settling = m_meetSe2PreviewSettleTimer.isActive();
+    const bool hasHdr = m_controller->hasV4l2HDR();
+    const bool hasAutoFraming = m_controller->hasV4l2AutoFraming();
+    m_settingsWidget->updateHDRAvailability(hasHdr && fastPreview, hasHdr && settling);
+    const bool needsStandardPreview = fastPreview || (m_meetSe2FramingNeedsRestore && !m_previewWidget->isPreviewEnabled());
+    const bool framingSettling = settling || m_meetSe2FramingNeedsRestore || m_controller->isV4l2AutoFramingSettling();
+    m_trackingWidget->updateAutoFramingAvailability(hasAutoFraming && needsStandardPreview,
+                                                  hasAutoFraming && framingSettling);
+}
+
+void MainWindow::finishMeetSe2PreviewSettling()
+{
+    if (m_meetSe2FramingNeedsRestore && m_previewWidget->isPreviewEnabled() &&
+        !m_previewWidget->isHighFrameRatePreviewActive()) {
+        // The camera may ignore a framing change after 100 fps until its current mode is sent again.
+        m_meetSe2FramingNeedsRestore = false;
+        m_controller->reapplyV4l2AutoFraming();
+    }
+    updateMeetSe2ControlAvailability();
+}
+
 void MainWindow::updateStatusBanner(bool connected)
 {
     m_statusBanner->setProperty("state", connected ? "connected" : "disconnected");
@@ -975,13 +1049,6 @@ void MainWindow::onTogglePreview(bool enabled)
 
         m_previewWidget->setCameraDeviceId(devicePath);
         m_previewWidget->enablePreview(true);
-
-        if (m_controller->isV4l2Only()) {
-            QTimer::singleShot(1500, this, [this]() {
-                auto state = m_controller->getCurrentState();
-                m_controller->setWhiteBalanceManual(state.whiteBalanceKelvin);
-            });
-        }
 
         if (!m_previewDetached) {
             if (m_previewStack->indexOf(m_previewWidget) == -1) {
@@ -1053,10 +1120,18 @@ void MainWindow::onCameraConnected(const CameraController::CameraInfo &info)
     m_cameraWarningLabel->setText("");
 
     bool v4l2Mode = m_controller->isV4l2Only();
-    m_trackingWidget->setV4l2Mode(v4l2Mode);
-    m_settingsWidget->setV4l2Mode(v4l2Mode);
+    m_trackingWidget->setV4l2Mode(v4l2Mode, m_controller->hasV4l2AutoFraming());
+    m_settingsWidget->setV4l2Mode(v4l2Mode, m_controller->hasV4l2HDR());
+    m_settingsWidget->refreshV4l2ImageControls();
+    m_previewWidget->setRotationLockAvailable(m_controller->hasV4l2AutoFraming());
+    if (m_controller->hasV4l2AutoFraming() && m_previewWidget->isPreviewEnabled())
+        m_meetSe2OrientationTimer.start();
+    updateMeetSe2ControlAvailability();
 
-    QTimer::singleShot(100, this, [this]() {
+    // The first V4L2 status update can replace the loaded checkbox value.
+    const bool requestedFraming = m_trackingWidget->isTrackingEnabled();
+    const auto requestedFramingMode = m_trackingWidget->meetSe2FramingMode();
+    QTimer::singleShot(100, this, [this, requestedFraming, requestedFramingMode]() {
         if (m_isCameraSwitch) {
             // Pull the new camera's actual state into the UI
             // without pushing the old camera's state back
@@ -1064,6 +1139,10 @@ void MainWindow::onCameraConnected(const CameraController::CameraInfo &info)
             onStateChanged(state);
             m_isCameraSwitch = false;
         } else {
+            if (m_controller->hasV4l2AutoFraming()) {
+                m_trackingWidget->setTrackingEnabled(requestedFraming);
+                m_trackingWidget->setMeetSe2FramingMode(requestedFramingMode);
+            }
             m_controller->applyCurrentStateToCamera(getUIState());
         }
     });
@@ -1083,10 +1162,18 @@ void MainWindow::onCameraConnected(const CameraController::CameraInfo &info)
 
 void MainWindow::onCameraDisconnected()
 {
+    m_resumePreviewTimer.stop();
+    m_meetSe2FramingNeedsRestore = false;
+    m_meetSe2OrientationTimer.stop();
+    m_previewWidget->setRotationLockAvailable(false);
+    m_settingsWidget->refreshV4l2ImageControls();
+    updateMeetSe2ControlAvailability();
     m_isCameraSwitch = false;
-    m_deviceInfoLabel->setText("❌ Camera Disconnected");
     updateStatusBanner(false);
-    m_statusLabel->setText("Status: Not connected");
+    m_deviceInfoLabel->setText(m_meetSe2Restarting
+        ? tr("Restarting webcam…") : tr("❌ Camera Disconnected"));
+    m_statusLabel->setText(m_meetSe2Restarting
+        ? tr("Waiting for the webcam to reconnect…") : tr("Status: Not connected"));
     m_cameraWarningLabel->setVisible(false);
     m_cameraWarningLabel->setText("");
 
@@ -1099,6 +1186,41 @@ void MainWindow::onCameraDisconnected()
     } else {
         updatePreviewControls();
     }
+    updateCameraMirror(std::nullopt);
+    fitTabToCurrentPage();
+}
+
+void MainWindow::onMeetSe2RestartStarted()
+{
+    m_meetSe2Restarting = true;
+    m_restorePreviewAfterRestart = m_previewToggleButton->isChecked();
+    m_restoreDetachedPreviewAfterRestart = m_previewDetached;
+    m_previewToggleButton->setEnabled(false);
+    m_reconnectButton->setEnabled(false);
+    if (m_cameraSelectorCombo)
+        m_cameraSelectorCombo->setEnabled(false);
+}
+
+void MainWindow::onMeetSe2RestartFinished(const QString &error)
+{
+    m_meetSe2Restarting = false;
+    m_previewToggleButton->setEnabled(true);
+    m_reconnectButton->setEnabled(true);
+    populateCameraSelector();
+
+    if (m_controller->isConnected()) {
+        if (m_restorePreviewAfterRestart) {
+            m_resumePreviewDeadline = QDeadlineTimer(8000);
+            m_resumePreviewTimer.start();
+        }
+    } else {
+        m_deviceInfoLabel->setText(tr("❌ Camera Disconnected"));
+        m_statusLabel->setText(tr("Status: Not connected"));
+    }
+    if (!error.isEmpty()) {
+        m_cameraWarningLabel->setText(error);
+        m_cameraWarningLabel->setVisible(true);
+    }
 }
 
 void MainWindow::onStateChanged(const CameraController::CameraState &state)
@@ -1106,6 +1228,11 @@ void MainWindow::onStateChanged(const CameraController::CameraState &state)
     // Update all widgets with new state
     m_trackingWidget->updateFromState(state);
     m_settingsWidget->updateFromState(state);
+    updateCameraMirror(state.meetSe2Mirror);
+    m_previewWidget->setMeetSe2HighResolutionMode(state.meetSe2HighResolutionMode.value_or(false));
+    m_previewWidget->setFrameRotation(m_controller->hasV4l2AutoFraming() ? state.meetSe2PortraitRotation : 0);
+    if (m_controller->hasV4l2AutoFraming())
+        updateMeetSe2ControlAvailability();
 
     // Refit tab height — widget visibility may have changed (e.g. Tiny2 advanced controls)
     fitTabToCurrentPage();
@@ -1137,9 +1264,11 @@ void MainWindow::updateStatus()
     auto state = m_controller->getCurrentState();
 
     QStringList statusParts;
-    statusParts << QString("AI: %1").arg(state.aiMode == 0 ? "Off" : "On");
+    const bool aiEnabled = m_controller->hasV4l2AutoFraming() ? state.autoFramingEnabled : state.aiMode != 0;
+    statusParts << QString("AI: %1").arg(aiEnabled ? "On" : "Off");
     statusParts << QString("Zoom: %1%").arg(state.zoomRatio);
-    statusParts << QString("HDR: %1").arg(state.hdrEnabled ? "On" : "Off");
+    const bool hdrLimited = m_controller->hasV4l2HDR() && m_previewWidget->isHighFrameRatePreviewActive();
+    statusParts << QString("HDR: %1").arg(state.hdrEnabled ? (hdrLimited ? "Paused" : "On") : "Off");
     statusParts << QString("Face AE: %1").arg(state.faceAEEnabled ? "On" : "Off");
     statusParts << QString("Focus: %1").arg(state.autoFocusEnabled ? "Auto" : "Manual");
 
@@ -1238,6 +1367,7 @@ void MainWindow::loadConfiguration()
     // Initialize UI widgets from config
     auto settings = m_controller->getConfig().getSettings();
     m_trackingWidget->setTrackingEnabled(settings.faceTracking);
+    m_trackingWidget->setMeetSe2FramingMode(settings.meetSe2FramingMode);
     m_trackingWidget->setAiMode(settings.aiMode);
     m_trackingWidget->setHumanSubMode(settings.aiSubMode);
     m_trackingWidget->setAutoZoomEnabled(settings.autoZoom);
@@ -1375,6 +1505,7 @@ CameraController::CameraState MainWindow::getUIState() const
 
     // Get state from widgets
     state.autoFramingEnabled = m_trackingWidget->isTrackingEnabled();
+    state.meetSe2FramingMode = m_trackingWidget->meetSe2FramingMode();
     state.aiMode = m_trackingWidget->currentAiMode();
     state.aiSubMode = m_trackingWidget->currentHumanSubMode();
     state.autoZoomEnabled = m_trackingWidget->isAutoZoomEnabled();
@@ -1464,6 +1595,24 @@ void MainWindow::resizeEvent(QResizeEvent *event)
 
 void MainWindow::onPreviewStarted()
 {
+    if (m_resumePreviewTimer.isActive()) {
+        m_resumePreviewTimer.stop();
+        if (m_restoreDetachedPreviewAfterRestart)
+            m_detachPreviewButton->setChecked(true);
+    }
+    if (m_controller->hasV4l2AutoFraming())
+        m_meetSe2OrientationTimer.start();
+
+    if (m_controller->isV4l2Only()) {
+        const auto path = m_controller->getVideoDevicePath();
+        QTimer::singleShot(1500, this, [this, path] {
+            if (m_previewWidget->isPreviewEnabled() && m_controller->getVideoDevicePath() == path)
+                m_controller->reapplyV4l2WhiteBalance();
+        });
+    }
+    if (m_controller->hasV4l2HDR() && !m_previewWidget->isHighFrameRatePreviewActive())
+        m_meetSe2PreviewSettleTimer.start();
+
     m_cameraWarningLabel->setVisible(false);
     m_cameraWarningLabel->setText("");
 
@@ -1483,7 +1632,6 @@ void MainWindow::onPreviewStarted()
 
 void MainWindow::onPreviewFailed(const QString &error)
 {
-    Q_UNUSED(error);
     // Show warning when preview fails
     QString warningText = "⚠ Cannot open camera preview";
 
@@ -1496,8 +1644,8 @@ void MainWindow::onPreviewFailed(const QString &error)
     QString process = getProcessUsingCamera(failedDevice);
     if (!process.isEmpty()) {
         warningText += "\n(In use by: " + process + ")";
-    } else {
-        warningText += "\n(In use by another application)";
+    } else if (!error.isEmpty()) {
+        warningText += "\n" + error;
     }
 
     m_cameraWarningLabel->setText(warningText);
@@ -1570,6 +1718,9 @@ void MainWindow::populateCameraSelector()
 
     if (!m_cameraSelectorCombo) return;
 
+    const auto activePath = m_controller->getVideoDevicePath();
+    const auto selectedPath = activePath.isEmpty()
+        ? m_cameraSelectorCombo->currentData().toString() : activePath;
     m_cameraSelectorCombo->blockSignals(true);
     m_cameraSelectorCombo->clear();
 
@@ -1578,8 +1729,11 @@ void MainWindow::populateCameraSelector()
         m_cameraSelectorCombo->setEnabled(false);
     } else {
         for (const auto &cam : std::as_const(m_detectedCameras))
-            m_cameraSelectorCombo->addItem(cam.label);
-        m_cameraSelectorCombo->setEnabled(true);
+            m_cameraSelectorCombo->addItem(cam.label, cam.devicePath);
+        const int selectedIndex = m_cameraSelectorCombo->findData(selectedPath);
+        if (selectedIndex >= 0)
+            m_cameraSelectorCombo->setCurrentIndex(selectedIndex);
+        m_cameraSelectorCombo->setEnabled(!m_meetSe2Restarting);
     }
     m_cameraSelectorCombo->blockSignals(false);
 
@@ -1606,8 +1760,8 @@ void MainWindow::onCameraSelectorChanged(int index)
     static constexpr int kCameraSwitchDelayMs = 300;
 
     const QString devicePath = cam.devicePath;
-    m_isCameraSwitch = true;
     m_controller->disconnectFromCamera();
+    m_isCameraSwitch = true;
     QTimer::singleShot(kCameraSwitchDelayMs, this, [this, devicePath]() {
         m_controller->connectToCamera(devicePath);
     });
@@ -1904,13 +2058,25 @@ void MainWindow::onVirtualCameraError(const QString &message)
     updateVirtualCameraStreamerState();
 }
 
+void MainWindow::updateCameraMirror(std::optional<bool> mirrored)
+{
+    if (m_cameraMirror == mirrored)
+        return;
+
+    m_cameraMirror = mirrored;
+    m_effectsWidget->setSoftwareMirrorAvailable(!m_cameraMirror.has_value());
+    onVideoEffectsChanged(m_effectsWidget->settings());
+}
+
 void MainWindow::onVideoEffectsChanged(const FilterPreviewWidget::VideoEffectsSettings &settings)
 {
     if (!m_previewWidget) {
         return;
     }
-    m_previewWidget->setVideoEffects(settings);
-    m_trackingWidget->setMirrored(settings.horizontalFlip);
+    auto previewEffects = settings;
+    previewEffects.horizontalFlip = settings.horizontalFlip && !m_cameraMirror.has_value();
+    m_previewWidget->setVideoEffects(previewEffects);
+    m_trackingWidget->setMirrored(m_cameraMirror.value_or(settings.horizontalFlip), m_cameraMirror.has_value());
 }
 
 void MainWindow::onSnapshotCaptured(const QImage &image)

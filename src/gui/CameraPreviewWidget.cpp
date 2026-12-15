@@ -1,6 +1,8 @@
 #include "CameraPreviewWidget.h"
 
 #include "FilterPreviewWidget.h"
+#include "MeetSe2Preview.h"
+#include "V4l2Backend.h"
 #include "VirtualCameraStreamer.h"
 
 #include <QCamera>
@@ -10,8 +12,11 @@
 #include <QLabel>
 #include <QMediaCaptureSession>
 #include <QMediaDevices>
+#include <QFileInfo>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QStringList>
+#include <QTimer>
 #include <QVideoFrame>
 #include <QVideoSink>
 #include <QVBoxLayout>
@@ -22,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace {
 
@@ -67,13 +73,19 @@ CameraPreviewWidget::CameraPreviewWidget(QWidget *parent)
     , m_filterPreviewWidget(nullptr)
     , m_formatCombo(nullptr)
     , m_statusLabel(nullptr)
+    , m_rotationLockButton(nullptr)
     , m_controlRow(nullptr)
     , m_virtualCameraStreamer(nullptr)
     , m_selectedFormatId(QStringLiteral("auto"))
+    , m_directPreviewTimer(new QTimer(this))
     , m_previewEnabled(false)
     , m_isApplyingFormat(false)
 {
     setupUI();
+    m_deferredPreviewStart.setSingleShot(true);
+    connect(&m_deferredPreviewStart, &QTimer::timeout, this, &CameraPreviewWidget::startPreview);
+    m_directPreviewTimer->setTimerType(Qt::PreciseTimer);
+    connect(m_directPreviewTimer, &QTimer::timeout, this, &CameraPreviewWidget::pollDirectPreview);
 }
 
 CameraPreviewWidget::~CameraPreviewWidget()
@@ -113,7 +125,19 @@ void CameraPreviewWidget::setupUI()
 
     m_statusLabel = new QLabel(tr("Preview disabled"), this);
     m_statusLabel->setStyleSheet("color: palette(mid); font-size: 11px;");
-    layout->addWidget(m_statusLabel);
+    auto *statusLayout = new QHBoxLayout();
+    statusLayout->addWidget(m_statusLabel, 1);
+    m_rotationLockButton = new QPushButton(tr("Lock rotation"), this);
+    m_rotationLockButton->setCheckable(true);
+    m_rotationLockButton->setToolTip(tr("Keep the current image orientation when the camera turns."));
+    m_rotationLockButton->hide();
+    connect(m_rotationLockButton, &QPushButton::toggled, this, [this](bool locked) {
+        m_rotationLockButton->setText(locked ? tr("Unlock rotation") : tr("Lock rotation"));
+        if (!locked)
+            m_filterPreviewWidget->setFrameRotation(m_detectedRotation);
+    });
+    statusLayout->addWidget(m_rotationLockButton);
+    layout->addLayout(statusLayout);
 
     m_filterPreviewWidget = new FilterPreviewWidget(this);
     m_filterPreviewWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -132,6 +156,11 @@ bool CameraPreviewWidget::isPreviewEnabled() const
     return m_previewEnabled;
 }
 
+bool CameraPreviewWidget::isHighFrameRatePreviewActive() const
+{
+    return m_previewEnabled && !m_meetSe2HighResolutionMode && MeetSe2Preview::findMode(m_selectedFormatId);
+}
+
 void CameraPreviewWidget::setCameraDeviceId(const QString &deviceId)
 {
     if (m_requestedDeviceId == deviceId) {
@@ -146,8 +175,15 @@ void CameraPreviewWidget::setCameraDeviceId(const QString &deviceId)
     }
 }
 
+void CameraPreviewWidget::waitForMeetSe2HdrChange()
+{
+    m_hdrSettleDeadline = QDeadlineTimer(3000);
+}
+
 void CameraPreviewWidget::enablePreview(bool enabled)
 {
+    if (!enabled)
+        m_deferredPreviewStart.stop();
     if (enabled == m_previewEnabled) {
         return;
     }
@@ -163,18 +199,15 @@ void CameraPreviewWidget::setPreferredFormatId(const QString &formatId)
 {
     const QString requestedId = formatId.isEmpty() ? QStringLiteral("auto") : formatId;
 
+    m_selectedFormatId = requestedId;
     if (!m_formatCombo) {
-        m_selectedFormatId = requestedId;
         return;
     }
 
     QSignalBlocker blocker(m_formatCombo);
     int index = m_formatCombo->findData(requestedId);
-    if (index < 0) {
-        index = 0;
-    }
-    m_formatCombo->setCurrentIndex(index);
-    m_selectedFormatId = m_formatCombo->itemData(index).toString();
+    if (index >= 0)
+        m_formatCombo->setCurrentIndex(index);
 }
 
 void CameraPreviewWidget::setControlsVisible(bool visible)
@@ -209,6 +242,24 @@ FilterPreviewWidget::VideoEffectsSettings CameraPreviewWidget::videoEffects() co
     return m_filterPreviewWidget->videoEffects();
 }
 
+void CameraPreviewWidget::setRotationLockAvailable(bool available)
+{
+    m_rotationLockButton->setVisible(available);
+    if (!available) {
+        const QSignalBlocker blocker(m_rotationLockButton);
+        m_rotationLockButton->setChecked(false);
+        m_rotationLockButton->setText(tr("Lock rotation"));
+        setFrameRotation(0);
+    }
+}
+
+void CameraPreviewWidget::setFrameRotation(int degrees)
+{
+    m_detectedRotation = degrees;
+    if (!m_rotationLockButton->isChecked())
+        m_filterPreviewWidget->setFrameRotation(degrees);
+}
+
 void CameraPreviewWidget::captureSnapshot()
 {
     if (!m_previewEnabled || !m_filterPreviewWidget) {
@@ -231,12 +282,36 @@ void CameraPreviewWidget::startPreview()
         return;
     }
 
+    if (!m_hdrSettleDeadline.hasExpired()) {
+        updateStatus(tr("Waiting for the HDR change to finish…"));
+        m_deferredPreviewStart.start(static_cast<int>(m_hdrSettleDeadline.remainingTime()) + 1);
+        return;
+    }
     stopPreview();
 
-    if (!initializeCamera()) {
+    const QCameraDevice device = resolveCameraDevice();
+    if (device.isNull()) {
+        const QString message = tr("No compatible camera detected");
+        emit previewFailed(message);
+        updateStatus(message);
+        return;
+    }
+    refreshFormatOptions(device);
+    const auto *mode = MeetSe2Preview::findMode(m_selectedFormatId);
+    if (mode && !m_meetSe2HighResolutionMode && !m_directUsbAddress.isEmpty() && findFormatById(m_selectedFormatId).isNull()) {
+        m_directPreview = std::make_unique<MeetSe2Preview>(QString::fromUtf8(device.id()), m_directUsbAddress, *mode);
+        if (m_virtualCameraStreamer)
+            m_virtualCameraStreamer->setFrameRate(mode->fps);
+        m_directPreviewTimer->setInterval(1000 / mode->fps);
+        updateStatus(tr("Opening USB preview..."));
+        m_previewEnabled = true;
+        m_directPreview->start();
+        m_directPreviewTimer->start();
+        emit previewStateChanged(true);
         return;
     }
 
+    initializeCamera(device);
     applySelectedFormat();
     updateStatus(tr("Opening camera..."));
 
@@ -255,7 +330,16 @@ void CameraPreviewWidget::startPreview()
 
 void CameraPreviewWidget::stopPreview()
 {
+    m_deferredPreviewStart.stop();
     disconnect(m_snapshotConnection);
+
+    m_directPreviewTimer->stop();
+    if (m_directPreview) {
+        m_directPreview->requestInterruption();
+        m_directPreview->wait();
+        m_directPreview.reset();
+    }
+    m_directPreviewStarted = false;
 
     if (m_videoSink) {
         disconnect(m_videoSink, nullptr, this, nullptr);
@@ -288,18 +372,8 @@ void CameraPreviewWidget::stopPreview()
     updateStatus(tr("Preview disabled"));
 }
 
-bool CameraPreviewWidget::initializeCamera()
+void CameraPreviewWidget::initializeCamera(const QCameraDevice &device)
 {
-    const QCameraDevice device = resolveCameraDevice();
-    if (device.isNull()) {
-        const QString message = tr("No compatible camera detected");
-        emit previewFailed(message);
-        updateStatus(message);
-        return false;
-    }
-
-    refreshFormatOptions(device);
-
     m_camera = new QCamera(device, this);
     connect(m_camera, &QCamera::errorOccurred,
             this, &CameraPreviewWidget::onCameraError);
@@ -314,8 +388,33 @@ bool CameraPreviewWidget::initializeCamera()
             this, &CameraPreviewWidget::handleIncomingFrame);
 
     m_captureSession->setVideoOutput(m_videoSink);
+}
 
-    return true;
+void CameraPreviewWidget::pollDirectPreview()
+{
+    if (m_directPreview->isFinished()) {
+        m_directPreview->wait();
+        const QString error = m_directPreview->errorString();
+        stopPreview();
+        // Keep the standard preview available when the USB mode fails.
+        setPreferredFormatId(QStringLiteral("auto"));
+        emit preferredFormatChanged(m_selectedFormatId);
+        updateStatus(error);
+        emit previewFailed(error);
+        return;
+    }
+
+    QImage image = m_directPreview->takeFrame();
+    if (image.isNull())
+        return;
+
+    updateAspectRatio(image.size());
+    m_filterPreviewWidget->updateImage(std::move(image));
+    if (!m_directPreviewStarted) {
+        m_directPreviewStarted = true;
+        updateStatus(tr("Preview running (%1, USB)").arg(m_selectedFormatId));
+        emit previewStarted();
+    }
 }
 
 void CameraPreviewWidget::handleIncomingFrame(const QVideoFrame &frame)
@@ -326,10 +425,8 @@ void CameraPreviewWidget::handleIncomingFrame(const QVideoFrame &frame)
 
     m_filterPreviewWidget->updateVideoFrame(frame);
 
-    if (frame.isValid() && frame.width() > 0 && frame.height() > 0) {
-        emit aspectRatioChanged(static_cast<double>(frame.width()) /
-                                static_cast<double>(frame.height()));
-    }
+    if (frame.isValid())
+        updateAspectRatio(frame.size());
 }
 
 void CameraPreviewWidget::applySelectedFormat()
@@ -352,6 +449,8 @@ void CameraPreviewWidget::applySelectedFormat()
         }
     }
 
+    if (m_virtualCameraStreamer)
+        m_virtualCameraStreamer->setFrameRate(format.isNull() ? m_camera->cameraFormat().maxFrameRate() : format.maxFrameRate());
     if (!format.isNull()) {
         m_isApplyingFormat = true;
         m_camera->setCameraFormat(format);
@@ -411,11 +510,8 @@ void CameraPreviewWidget::onFormatSelectionChanged(int index)
     emit preferredFormatChanged(m_selectedFormatId);
 
     if (m_previewEnabled) {
-        const bool wasEnabled = m_previewEnabled;
         stopPreview();
-        if (wasEnabled) {
-            startPreview();
-        }
+        startPreview();
     }
 }
 
@@ -440,32 +536,15 @@ QCameraDevice CameraPreviewWidget::resolveCameraDevice() const
         return QCameraDevice();
     }
 
-    auto matchesDeviceId = [this](const QCameraDevice &device) -> bool {
-        if (m_requestedDeviceId.isEmpty()) {
-            return false;
+    if (!m_requestedDeviceId.isEmpty()) {
+        const QString path = QFileInfo(m_requestedDeviceId).canonicalFilePath();
+        for (const QCameraDevice &device : cameras) {
+            const QString id = QString::fromUtf8(device.id());
+            if (id == m_requestedDeviceId || (!path.isEmpty() && QFileInfo(id).canonicalFilePath() == path) ||
+                (!m_requestedDeviceId.startsWith('/') && device.description().contains(m_requestedDeviceId, Qt::CaseInsensitive)))
+                return device;
         }
-
-        const QString idString = QString::fromUtf8(device.id());
-        if (idString == m_requestedDeviceId) {
-            return true;
-        }
-
-        if (idString.contains(m_requestedDeviceId, Qt::CaseInsensitive)) {
-            return true;
-        }
-
-        const QString description = device.description();
-        if (description.contains(m_requestedDeviceId, Qt::CaseInsensitive)) {
-            return true;
-        }
-
-        return false;
-    };
-
-    for (const QCameraDevice &device : cameras) {
-        if (matchesDeviceId(device)) {
-            return device;
-        }
+        return {};
     }
 
     for (const QCameraDevice &device : cameras) {
@@ -512,6 +591,7 @@ void CameraPreviewWidget::refreshFormatOptions(const QCameraDevice &device)
 
     QSignalBlocker blocker(m_formatCombo);
     m_formatCombo->clear();
+    m_directUsbAddress = QString::fromStdString(V4l2Backend::meetSe2UsbAddress(device.id().toStdString()));
 
     const QString previousSelection = m_selectedFormatId;
     bool updatedSelection = false;
@@ -529,6 +609,13 @@ void CameraPreviewWidget::refreshFormatOptions(const QCameraDevice &device)
             label += tr(" (MJPEG)");
         }
         m_formatCombo->addItem(label, id);
+    }
+    if (!m_directUsbAddress.isEmpty() && !m_meetSe2HighResolutionMode) {
+        for (const auto &mode : MeetSe2Preview::modes) {
+            if (!seen.contains(mode.id()))
+                m_formatCombo->addItem(tr("%1 × %2 @ %3 fps (USB)").arg(mode.size.width())
+                                       .arg(mode.size.height()).arg(mode.fps), mode.id());
+        }
     }
 
     int index = -1;
@@ -563,19 +650,14 @@ void CameraPreviewWidget::refreshFormatOptions(const QCameraDevice &device)
 void CameraPreviewWidget::updateAspectRatioFromFormat(const QCameraFormat &format)
 {
     const QSize resolution = format.resolution();
-    if (!resolution.isValid()) {
-        emit aspectRatioChanged(16.0 / 9.0);
-        return;
-    }
+    updateAspectRatio(resolution.isEmpty() ? QSize(16, 9) : resolution);
+}
 
-    if (resolution.height() == 0) {
-        emit aspectRatioChanged(16.0 / 9.0);
-        return;
-    }
-
-    const double ratio = static_cast<double>(resolution.width()) /
-                         static_cast<double>(resolution.height());
-    emit aspectRatioChanged(ratio);
+void CameraPreviewWidget::updateAspectRatio(const QSize &sourceSize)
+{
+    const QSize outputSize = m_filterPreviewWidget->rotatedFrameSize(sourceSize);
+    if (!outputSize.isEmpty())
+        emit aspectRatioChanged(static_cast<double>(outputSize.width()) / outputSize.height());
 }
 
 void CameraPreviewWidget::updateStatus(const QString &message)

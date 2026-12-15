@@ -4,6 +4,7 @@
 #include <QWidget>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QSlider>
 #include <QLabel>
 #include <QHBoxLayout>
@@ -27,7 +28,10 @@ public:
     explicit TrackingControlWidget(CameraController *controller, QWidget *parent = nullptr);
 
     void updateFromState(const CameraController::CameraState &state);
-    void setV4l2Mode(bool v4l2Only);
+    void setV4l2Mode(bool v4l2Only, bool autoFramingSupported);
+    void updateAutoFramingAvailability(bool frameRateLimited, bool previewSettling);
+    void setMeetSe2FramingMode(MeetSe2FramingMode mode);
+    MeetSe2FramingMode meetSe2FramingMode() const;
     bool isTrackingEnabled() const { return m_trackingCheckBox->isChecked(); }
     void setTrackingEnabled(bool enabled) {
         m_trackingCheckBox->blockSignals(true);
@@ -44,7 +48,7 @@ public:
     bool isAutoZoomEnabled() const { return m_autoZoomCheckBox->isChecked(); }
     int currentTrackSpeed() const { return m_speedCombo->currentData().toInt(); }
     bool isAudioAutoGainEnabled() const { return m_audioGainCheckBox->isChecked(); }
-    void setMirrored(bool mirrored);
+    void setMirrored(bool mirrored, bool cameraMirrorAvailable);
     bool isInvertControls() const { return m_invertControlsCheckBox->isChecked(); }
 
 signals:
@@ -67,6 +71,12 @@ private slots:
 private:
     CameraController *m_controller;
     QCheckBox *m_trackingCheckBox;
+    QWidget *m_meetSe2FramingRow;
+    QComboBox *m_meetSe2FramingCombo;
+    QCheckBox *m_meetSe2FramingGestureCheckBox;
+    QWidget *m_meetSe2ZoomGestureRow;
+    QCheckBox *m_meetSe2ZoomGestureCheckBox;
+    QDoubleSpinBox *m_meetSe2GestureZoomAmount;
     QComboBox *m_modeCombo;
     QComboBox *m_humanSubModeCombo;
     QCheckBox *m_autoZoomCheckBox;
@@ -85,6 +95,8 @@ private:
     QLabel *m_zoomLabel;
     QSlider *m_focusSlider;
     QCheckBox *m_autoFocusCheckBox;
+    QWidget *m_meetSe2FocusModeRow;
+    QComboBox *m_meetSe2FocusModeCombo;
     // After the user changes the focus mode, status reads leave the Auto
     // checkbox alone until this runs out. The Meet 2 reports a focus mode
     // change 2-3 s late, so an earlier read would flip the checkbox back.
@@ -108,6 +120,8 @@ private:
 
     void updateTiny2Visibility();
     void updatePTZControlsState();
+    void updateMeetSe2Gestures(const std::optional<V4l2Backend::MeetSe2GestureSettings> &settings);
+    void updateMeetSe2FocusMode(std::optional<bool> faceFocus);
 
     QGroupBox *m_trackingGroupBox;
 };

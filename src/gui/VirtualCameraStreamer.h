@@ -30,6 +30,7 @@ public:
 
     bool isEnabled() const { return m_enabled; }
     void setEnabled(bool enabled);
+    void setFrameRate(double fps);
     void setForcedResolution(const QSize &resolution);
     QSize forcedResolution() const { return m_forcedResolution; }
 
@@ -44,7 +45,6 @@ private slots:
 
 private:
     void ensureWorker();
-    void scheduleFrameDelivery(const QImage &frame);
 
     QString m_devicePath;
     bool m_enabled;

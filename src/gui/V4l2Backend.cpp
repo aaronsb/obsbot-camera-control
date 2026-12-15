@@ -23,6 +23,7 @@ using MeetSe2ExtensionPayload = std::array<unsigned char, 60>;
 constexpr uint8_t kMeetSe2CameraControl = 0x02;
 constexpr uint8_t kMeetSe2DeviceInfo = 0x0d;
 constexpr uint16_t kMeetSe2GetFirmwareVersion = 0x0408;
+constexpr uint16_t kMeetSe2SetFaceFocus = 0x3602;
 constexpr uint16_t kMeetSe2GetHighResolutionMode = 0xdcc2;
 constexpr uint16_t kMeetSe2SetHighResolutionMode = 0xdc82;
 constexpr uint16_t kMeetSe2GetAutoOrientation = 0x3e82;
@@ -133,6 +134,8 @@ V4l2Backend::MeetSe2Controls readMeetSe2Controls(int fd)
     V4l2Backend::MeetSe2Controls controls;
     if (status[6] <= 1)
         controls.hdr = status[6] != 0;
+    if (status[0x0d] <= 1)
+        controls.faceFocus = status[0x0d] != 0;
     if (status[0x08] <= static_cast<uint8_t>(V4l2Backend::MeetSe2NoiseReduction::Strong))
         controls.noiseReduction = static_cast<V4l2Backend::MeetSe2NoiseReduction>(status[0x08]);
     if (status[0x19] <= 1)
@@ -143,6 +146,8 @@ V4l2Backend::MeetSe2Controls readMeetSe2Controls(int fd)
     controls.autoSleepSeconds = timeout < 0x8000 ? timeout : timeout - 0x10000;
     if (status[0x10] <= 1)
         controls.microphoneDuringSleep = status[0x10] != 0;
+    if (status[0x13] <= 1)
+        controls.mirror = status[0x13] != 0;
     if (status[0x21] <= 3)
         controls.statusLightLevel = status[0x21];
     const uint8_t distance = status[0x22] & 0x0f;
@@ -408,6 +413,48 @@ int V4l2Backend::setMeetSe2HDR(bool enabled) const
     }
     ::close(fd);
     return result;
+}
+
+int V4l2Backend::setMeetSe2FaceFocus(bool enabled) const
+{
+    if (meetSe2UsbAddress(m_devicePath).empty())
+        return -ENODEV;
+    const int fd = openDevice();
+    if (fd < 0)
+        return -errno;
+
+    int result;
+    {
+        const std::lock_guard<std::mutex> lock(meetSe2FramedMutex);
+        result = sendMeetSe2Frame(fd, kMeetSe2CameraControl, kMeetSe2SetFaceFocus,
+                                 meetSe2FrameSequence++, MeetSe2FrameArgument{uint32_t(enabled)});
+    }
+    if (result == 0) {
+        result = -EIO;
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            if (readMeetSe2Controls(fd).faceFocus == enabled) {
+                result = 0;
+                break;
+            }
+        }
+    }
+    ::close(fd);
+    return result;
+}
+
+int V4l2Backend::setMeetSe2Mirror(bool mirrored) const
+{
+    const int result = setMeetSe2ByteControl(0x14, static_cast<uint8_t>(mirrored));
+    if (result != 0)
+        return result;
+
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (getMeetSe2Controls().mirror == mirrored)
+            return 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return -EIO;
 }
 
 int V4l2Backend::setMeetSe2AutoFraming(std::optional<MeetSe2FramingMode> mode) const

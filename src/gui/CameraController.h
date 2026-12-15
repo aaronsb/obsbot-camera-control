@@ -66,6 +66,8 @@ public:
         int fovMode;
         bool faceAEEnabled;
         bool faceFocusEnabled;
+        std::optional<bool> meetSe2FaceFocus;
+        std::optional<bool> meetSe2Mirror;
         bool autoFocusEnabled;
         int manualFocusValue;  // 0-100, motor position when in manual focus
 
@@ -161,6 +163,8 @@ public:
     bool setFOV(int fovMode);  // 0=Wide, 1=Medium, 2=Narrow
     bool setFaceAE(bool enabled);
     bool setFaceFocus(bool enabled);
+    bool setMeetSe2FaceFocus(bool enabled);
+    bool setMeetSe2Mirror(bool mirrored);
     bool setFocusAbsolute(int position, bool autoFocus);
 
     // Image controls

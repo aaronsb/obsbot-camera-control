@@ -10,6 +10,7 @@
 #include <QVBoxLayout>
 #include <QSystemTrayIcon>
 #include <QMenu>
+#include <optional>
 #include "CameraController.h"
 #include "TrackingControlWidget.h"
 #include "PTZControlWidget.h"
@@ -86,6 +87,7 @@ private:
     void onPreviewStateChanged(bool enabled);
     void updateMeetSe2ControlAvailability();
     void finishMeetSe2PreviewSettling();
+    void updateCameraMirror(std::optional<bool> mirrored);
     void updateStatusBanner(bool connected);
     QString currentVirtualCameraDevicePath() const;
     void updateVirtualCameraAvailability(const QString &devicePath);
@@ -133,6 +135,7 @@ private:
     PTZControlWidget *m_ptzWidget;
     CameraSettingsWidget *m_settingsWidget;
     VideoEffectsWidget *m_effectsWidget;
+    std::optional<bool> m_cameraMirror;
     CameraPreviewWidget *m_previewWidget;
     PreviewWindow *m_previewWindow;
     VirtualCameraStreamer *m_virtualCameraStreamer;

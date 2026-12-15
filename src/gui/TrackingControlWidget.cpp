@@ -219,17 +219,35 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     m_focusSlider->setEnabled(false);
     leftColumn->addLayout(focusLayout);
 
+    m_meetSe2FocusModeRow = new QWidget(this);
+    auto *focusModeLayout = new QHBoxLayout(m_meetSe2FocusModeRow);
+    focusModeLayout->setContentsMargins(0, 0, 0, 0);
+    auto *focusModeLabel = new QLabel(tr("Autofocus Mode"), m_meetSe2FocusModeRow);
+    m_meetSe2FocusModeCombo = new QComboBox(m_meetSe2FocusModeRow);
+    m_meetSe2FocusModeCombo->setAccessibleName(tr("Autofocus Mode"));
+    m_meetSe2FocusModeCombo->addItem(tr("Global"), false);
+    m_meetSe2FocusModeCombo->addItem(tr("Face"), true);
+    m_meetSe2FocusModeCombo->setToolTip(tr("Global uses the whole scene. Face prioritizes detected faces."));
+    focusModeLabel->setBuddy(m_meetSe2FocusModeCombo);
+    focusModeLayout->addWidget(focusModeLabel);
+    focusModeLayout->addWidget(m_meetSe2FocusModeCombo, 1);
+    leftColumn->addWidget(m_meetSe2FocusModeRow);
+    m_meetSe2FocusModeRow->hide();
+    connect(m_controller, &CameraController::cameraDisconnected, m_meetSe2FocusModeRow, &QWidget::hide);
+    connect(m_meetSe2FocusModeCombo, &QComboBox::activated, this, [this]() {
+        if (!m_controller->setMeetSe2FaceFocus(m_meetSe2FocusModeCombo->currentData().toBool()))
+            updateMeetSe2FocusMode(m_controller->getCurrentState().meetSe2FaceFocus);
+    });
+
     // Invert controls checkbox
     m_invertControlsCheckBox = new QCheckBox(tr("Invert controls"), this);
     m_invertControlsCheckBox->setStyleSheet("font-size: 10px;");
     leftColumn->addWidget(m_invertControlsCheckBox);
 
-    // Mirror checkbox — syncs with Creative FX horizontal flip
     m_mirrorCheckBox = new QCheckBox(tr("Mirror view"), this);
     m_mirrorCheckBox->setStyleSheet("font-size: 10px;");
-    connect(m_mirrorCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
-        emit mirrorToggled(checked);
-    });
+    m_mirrorCheckBox->setToolTip(tr("Apply the app's Creative FX horizontal flip."));
+    connect(m_mirrorCheckBox, &QCheckBox::toggled, this, &TrackingControlWidget::mirrorToggled);
     leftColumn->addWidget(m_mirrorCheckBox);
 
     leftColumn->addStretch();
@@ -360,6 +378,16 @@ void TrackingControlWidget::updateMeetSe2Gestures(const std::optional<V4l2Backen
         m_meetSe2GestureZoomAmount->setValue(amount);
 }
 
+void TrackingControlWidget::updateMeetSe2FocusMode(std::optional<bool> faceFocus)
+{
+    m_meetSe2FocusModeRow->setVisible(faceFocus.has_value());
+    m_meetSe2FocusModeCombo->setEnabled(m_autoFocusCheckBox->isChecked());
+    if (faceFocus) {
+        const QSignalBlocker blocker(m_meetSe2FocusModeCombo);
+        m_meetSe2FocusModeCombo->setCurrentIndex(m_meetSe2FocusModeCombo->findData(*faceFocus));
+    }
+}
+
 void TrackingControlWidget::updateFromState(const CameraController::CameraState &state)
 {
     updateMeetSe2Gestures(state.meetSe2Gestures);
@@ -453,6 +481,7 @@ void TrackingControlWidget::updateFromState(const CameraController::CameraState 
         m_autoFocusCheckBox->blockSignals(false);
         m_focusSlider->setEnabled(!state.autoFocusEnabled);
     }
+    updateMeetSe2FocusMode(state.meetSe2FaceFocus);
 
     // Sync focus slider from camera state (only when user isn't dragging)
     if (!m_focusSlider->isSliderDown() && !commandInFlight && !isSettling) {
@@ -704,12 +733,11 @@ void TrackingControlWidget::updateAutoFramingAvailability(bool frameRateLimited,
     m_meetSe2GestureZoomAmount->setToolTip(tooltip.isEmpty() ? tr("Gesture zoom amount") : tooltip);
 }
 
-void TrackingControlWidget::setMirrored(bool mirrored)
+void TrackingControlWidget::setMirrored(bool mirrored, bool cameraMirrorAvailable)
 {
-    // Sync checkbox without re-emitting mirrorToggled
-    if (m_mirrorCheckBox->isChecked() != mirrored) {
-        m_mirrorCheckBox->blockSignals(true);
-        m_mirrorCheckBox->setChecked(mirrored);
-        m_mirrorCheckBox->blockSignals(false);
-    }
+    const QSignalBlocker blocker(m_mirrorCheckBox);
+    m_mirrorCheckBox->setText(cameraMirrorAvailable ? tr("Mirror camera output") : tr("Mirror view"));
+    m_mirrorCheckBox->setToolTip(cameraMirrorAvailable ? tr("Flip the video the camera sends to all apps.")
+                                                       : tr("Apply the app's Creative FX horizontal flip."));
+    m_mirrorCheckBox->setChecked(mirrored);
 }

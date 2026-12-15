@@ -444,9 +444,15 @@ void MainWindow::setupUI()
     m_effectsWidget = new VideoEffectsWidget(this);
     connect(m_effectsWidget, &VideoEffectsWidget::effectsChanged,
             this, &MainWindow::onVideoEffectsChanged);
-    // Mirror checkbox in tracking tab syncs with Creative FX horizontal flip
     connect(m_trackingWidget, &TrackingControlWidget::mirrorToggled,
             this, [this](bool mirrored) {
+                if (m_cameraMirror.has_value()) {
+                    if (!m_controller->setMeetSe2Mirror(mirrored)) {
+                        updateCameraMirror(m_controller->getCurrentState().meetSe2Mirror);
+                        onVideoEffectsChanged(m_effectsWidget->settings());
+                    }
+                    return;
+                }
                 auto settings = m_effectsWidget->settings();
                 settings.horizontalFlip = mirrored;
                 m_effectsWidget->applySettings(settings);
@@ -1180,6 +1186,8 @@ void MainWindow::onCameraDisconnected()
     } else {
         updatePreviewControls();
     }
+    updateCameraMirror(std::nullopt);
+    fitTabToCurrentPage();
 }
 
 void MainWindow::onMeetSe2RestartStarted()
@@ -1220,6 +1228,7 @@ void MainWindow::onStateChanged(const CameraController::CameraState &state)
     // Update all widgets with new state
     m_trackingWidget->updateFromState(state);
     m_settingsWidget->updateFromState(state);
+    updateCameraMirror(state.meetSe2Mirror);
     m_previewWidget->setMeetSe2HighResolutionMode(state.meetSe2HighResolutionMode.value_or(false));
     m_previewWidget->setFrameRotation(m_controller->hasV4l2AutoFraming() ? state.meetSe2PortraitRotation : 0);
     if (m_controller->hasV4l2AutoFraming())
@@ -2049,13 +2058,25 @@ void MainWindow::onVirtualCameraError(const QString &message)
     updateVirtualCameraStreamerState();
 }
 
+void MainWindow::updateCameraMirror(std::optional<bool> mirrored)
+{
+    if (m_cameraMirror == mirrored)
+        return;
+
+    m_cameraMirror = mirrored;
+    m_effectsWidget->setSoftwareMirrorAvailable(!m_cameraMirror.has_value());
+    onVideoEffectsChanged(m_effectsWidget->settings());
+}
+
 void MainWindow::onVideoEffectsChanged(const FilterPreviewWidget::VideoEffectsSettings &settings)
 {
     if (!m_previewWidget) {
         return;
     }
-    m_previewWidget->setVideoEffects(settings);
-    m_trackingWidget->setMirrored(settings.horizontalFlip);
+    auto previewEffects = settings;
+    previewEffects.horizontalFlip = settings.horizontalFlip && !m_cameraMirror.has_value();
+    m_previewWidget->setVideoEffects(previewEffects);
+    m_trackingWidget->setMirrored(m_cameraMirror.value_or(settings.horizontalFlip), m_cameraMirror.has_value());
 }
 
 void MainWindow::onSnapshotCaptured(const QImage &image)

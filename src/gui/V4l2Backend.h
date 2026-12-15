@@ -118,6 +118,8 @@ public:
 
     struct MeetSe2Controls {
         std::optional<bool> hdr;
+        std::optional<bool> faceFocus;
+        std::optional<bool> mirror;
         std::optional<bool> autoFraming;
         std::optional<MeetSe2FramingMode> framingMode;
         std::optional<int> portraitRotation;
@@ -140,6 +142,8 @@ public:
     static constexpr int kMeetSe2AutoSleepLimit = 65535;
     std::optional<int> getMeetSe2WideAutoSleepSeconds() const;
     int setMeetSe2HDR(bool enabled) const;
+    int setMeetSe2FaceFocus(bool enabled) const;
+    int setMeetSe2Mirror(bool mirrored) const;
     int setMeetSe2HighResolutionMode(bool enabled) const;
     int setMeetSe2AutoOrientation(bool enabled) const;
     int setMeetSe2AutoFraming(std::optional<MeetSe2FramingMode> mode) const;

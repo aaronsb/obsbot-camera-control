@@ -267,6 +267,16 @@ A GUI test applied a saved Group selection on startup, confirmed readback for al
 
 In the Linux 1080p60 reproduction, Group cropped in and the user reported that the crop did not follow their movement. The status byte stayed at `0x03` outside an explicit Off → On toggle, which accounted for the only host writes in that capture. The user then selected Upper Body in OBSBOT Center and confirmed the crop followed their movement. Status readback establishes which mode the camera is using. Visible subject tracking requires a live preview check.
 
+### Device-side mirror
+
+On firmware `1.4.13.1`, send a 60-byte `SET_CUR` to Extension Unit 2, selector 6, with setup bytes `21 01 00 06 00 02 3c 00`. The payload starts with `14 01 00` for Off or `14 01 01` for On, followed by 57 zero bytes. Selector 6 `GET_CUR` returns the applied value at offset `0x13` of the status block starting with `0x27`.
+
+In one uninterrupted 1920 × 1080 MJPEG capture on Linux, the camera switched Off → On → Off → On → Off. Both On samples matched a horizontal reversal of the baseline more closely than an unchanged, vertically flipped, or 180° rotated baseline. Both Off samples matched the original orientation. Orientation and autofocus priority status stayed unchanged. The decoder recovered from one malformed JPEG packet during the recording. The test restored the original mirror and sleep settings.
+
+The Tracking tab uses a single mirror checkbox. When the camera reports this control, the checkbox reads **Mirror camera output**, uses direct UVC, and reflects the camera's current setting. The device flips the raw video before preview rotation and effects. The GUI hides the Creative FX mirror and suppresses that software flip while native mirroring is available. For cameras without the device control, Tracking shows **Mirror view** and uses the current Creative FX preference.
+
+A Linux Qt test verified the shared checkbox and font size, live device readback, reconnect, suppression of a preselected software flip, and restoration of the software preference when the device control became unavailable.
+
 ### Auto-framing and zoom gestures
 
 Hold an open palm beside the face with fingers spread to toggle AI Auto Framing. The camera LED flashes twice, then stays purple when framing is on or green when it is off. With AI Auto Framing off, hold the index finger up and the thumb out with the other fingers curled to toggle gesture zoom. The default is 2×. OBSBOT Center can set the gesture zoom from 1× to 4×. [Meet SE 2 User Manual, pages 6–7](https://resource-cdn.obsbothk.com/download/obsbot-meet-se-2/manual/OBSBOT%20Meet%20SE%202%20User%20Manual_ENv1.0.pdf#page=7) · [OBSBOT gesture zoom requirement](https://www.obsbot.com/news/meet-se-2-launch)
@@ -322,6 +332,14 @@ For exposure and anti-flicker, the app enumerates the actual V4L2 menu entries w
 A GUI test restored saved exposure settings at startup, switched Auto → Manual while retaining the manual shutter value, and changed shutter from 7.5 to 6.0 ms and anti-flicker from 50 to 60 Hz during direct 1080p100 preview. The camera reported both values after returning to 1080p60, and the test profile saved and reloaded them.
 
 A Linux control sweep verified brightness, contrast, saturation, hue, shutter, gain, sharpness, backlight compensation, anti-flicker, Kelvin and red/blue balance readback, manual focus and digital pan/tilt/zoom. In the current room, average row-banding residuals during Disabled → 50 Hz → 60 Hz → Disabled measured 0.11 → 0.07 → 0.11 → 0.11 on an 8-bit scale. This scene showed little banding to begin with. A controlled flickering light source is needed to compare suppression reliably.
+
+### Global and Face autofocus
+
+On firmware `1.4.13.1`, use Extension Unit 2, selector 2 with the 60-byte `SET_CUR` setup packet `21 01 00 02 00 02 3c 00`. Use the normal 12-byte framed header, flag `0x25`, and command bytes `0a 02 02 36`. The argument is a little-endian 32-bit value with the usual argument CRC. Send `0` for Global (`04 00 be 07 00 00 00 00` at offsets 12–19) or `1` for Face (`04 00 bf fb 01 00 00 00`). Selector 6 status offset `0x0d` reports the applied priority when its status block starts with `0x27`.
+
+The **Autofocus Mode** selector is in **Tracking**, beneath the focus slider and its **Auto** checkbox. The checkbox uses the standard V4L2 continuous autofocus control. The selector uses direct UVC and is disabled during manual focus. The camera retains its selected priority when continuous autofocus is turned off and back on.
+
+A Linux Qt test verified both priorities, manual focus behavior, external writes, and reading the current mode after reconnecting the app. A separate run repeated those checks during a 150-frame V4L2 capture at 1080p30. The camera stayed on the same USB address, and the test restored the initial focus settings. The test verified mode readback. Focus behavior with a face and a foreground object at different distances remains unmeasured.
 
 ### Gain and sharpness
 
@@ -446,10 +464,10 @@ This inventory compares the controls seen in OBSBOT Center for Windows with the 
 | Feature | What is available today | What to test next |
 |---|---|---|
 | Autofocus on/off | The **Auto** checkbox beside **Focus** in the **Tracking** tab uses the standard V4L2 continuous autofocus control. Clearing it enables the manual focus slider. | Already available. Linux readback reported continuous autofocus on. |
-| Autofocus mode (Global or Face) | The existing SDK-backed face focus checkbox is hidden for the Meet SE 2. | Capture Global → Face → Global with autofocus on. Use a face and a foreground object at different distances to test the change. The SDK's face focus API is a candidate. Its separate autofocus-mode enum describes continuous, single and manual focus. |
+| Autofocus mode (Global or Face) | **Tracking → Autofocus Mode** uses the [direct UVC priority control](#global-and-face-autofocus) when continuous autofocus is enabled. | Both priorities pass Linux readback. Focus behavior at different subject distances remains unmeasured. |
 | Sleep background selection | Linux supports Sleep, Wake, Auto Sleep and the microphone setting during sleep. | Change between built-in backgrounds and check the sleeping stream in a separate capture app. |
 | Custom sleep background upload | The SDK has APIs for transferring image slots. The Meet SE 2 upload transport is unverified. | Capture a small test image upload on control and bulk endpoints. Check whether another capture app receives the image while the camera is asleep and after reconnect. |
-| Device-side mirror | The GUI's **Mirror view** applies a host-side horizontal flip. No standard flip control was listed by V4L2 on the test unit. | If Center exposes a mirror switch for this model, compare it with an independent raw camera feed using a scene with readable text. |
+| Device-side mirror | The Tracking mirror checkbox uses [direct UVC](#device-side-mirror) when available. Creative FX supplies the software fallback. | Linux readback and raw-frame comparisons confirmed the camera-side flip. |
 | Camera Status Light and brightness | **Camera Image → Advanced Camera Settings** exposes the [status light and levels 1–3](#camera-status-light) over direct UVC. | The user confirmed the light works. Linux readback is verified for all levels. |
 | Firmware Version | The Meet SE 2 GUI and CLI use the direct selector 2 version read. Linux readback matched OBSBOT Center at `1.3.10.1`. | Verify the displayed version again after updating. |
 | Firmware Version Update and Manual Upgrade | OBSBOT Center's automatic update used two MTP transfers, documented below. The Linux app does not implement an updater. | Attribute the commands that enter and advance the update stages. Check whether local file selection uses the same stages. |
@@ -459,7 +477,7 @@ This inventory compares the controls seen in OBSBOT Center for Windows with the 
 | High-Resolution Mode | The GUI confirms the restart and reads the setting after reconnecting. Off makes the direct USB high-frame-rate modes available in the preview. | Available on supported Meet SE 2 firmware from `1.4.13.1`. [Firmware release notes](https://www.obsbot.com/download/obsbot-meet-se/) |
 | 1080p/100 in OBS and other webcam clients | The GUI captures the rate directly. The optional native OBS source also receives decoded frames through the shared direct USB capture path. Standard V4L2 enumeration still lists 60 fps for the physical node. | Measure the generic virtual output with a real v4l2loopback device, including receiver frame timestamps and duplicates. |
 
-The camera-side **Auto Orientation** command is recorded above. Native mirroring still needs an attributed command. The GUI rotation, rotation lock and horizontal mirror were checked against a synthetic four-color image.
+The GUI rotation, rotation lock and Creative FX horizontal mirror were checked against a synthetic four-color image.
 
 A separate OpenGL check rendered a 96 × 72 color pattern through each of the 16 Creative FX adjustments independently. Every adjustment changed the processed output, minimum saturation made all 6,912 pixels gray, and resetting the effects restored the baseline pixel for pixel. These adjustments operate on the host.
 
@@ -514,7 +532,7 @@ Model selection in each camera mode, signing and rollback policy, and the meanin
 - The package module named `config` is a shell script for the updater. It defines the NAND partition layout and updates the boot environment during the final update phase when the layout or boot arguments differ.
 - The normal system's `/app/scripts/mount_ubifs.sh` maps `PRIVATE` to `/app/private` and `FACTORY` to `/factory`. The route service uses `/app/private/route` for its runtime data and references `user.json` there. The package contains no image for either partition and no `user.json` in its three included filesystems. The contents of the live file and which camera preferences it holds remain unverified.
 - `AIFS.ubi` ships AI configuration under `/cfg/config/common/`. The horizontal and vertical part-detector files define `HAND`, `HEAD` and `FACE` classes. The parameter-store files include tuning for subject tracking, framing zoom and hand-pose detection.
-- The normal `/app/bin/camera` executable contains `Remo_AF_GetFocusMode`, `Remo_AF_SetFocusMode` and `auto_focus_priority` strings. These give us leads for autofocus research. The numeric values for Global and Face modes and their USB commands remain unverified.
+- The normal `/app/bin/camera` executable contains `Remo_AF_GetFocusMode`, `Remo_AF_SetFocusMode` and `auto_focus_priority` strings. The [Global and Face autofocus section](#global-and-face-autofocus) records the priority command verified on Linux.
 
 ### On-camera AI model files
 

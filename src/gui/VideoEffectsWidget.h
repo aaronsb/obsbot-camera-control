@@ -7,6 +7,7 @@
 #include <functional>
 
 class QCheckBox;
+class QGroupBox;
 class QSlider;
 class QPushButton;
 
@@ -18,6 +19,7 @@ public:
     explicit VideoEffectsWidget(QWidget *parent = nullptr);
 
     FilterPreviewWidget::VideoEffectsSettings settings() const { return m_settings; }
+    void setSoftwareMirrorAvailable(bool available);
 
 signals:
     void effectsChanged(const FilterPreviewWidget::VideoEffectsSettings &settings);
@@ -33,6 +35,7 @@ private:
     void emitSettingsChanged();
 
     FilterPreviewWidget::VideoEffectsSettings m_settings;
+    QGroupBox *m_orientationGroup;
     QCheckBox *m_horizontalFlipCheckBox;
     QPushButton *m_shadowColorButton;
     QPushButton *m_highlightColorButton;

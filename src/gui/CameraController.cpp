@@ -275,6 +275,10 @@ void CameraController::connectV4l2(const std::string &devicePath, bool initializ
     m_v4l2HdrSupported = controls.hdr.has_value();
     m_v4l2AutoFramingSupported = controls.autoFraming.has_value();
     m_currentState.hdrEnabled = controls.hdr.value_or(false);
+    m_currentState.meetSe2FaceFocus = controls.faceFocus;
+    m_cachedState.meetSe2FaceFocus = controls.faceFocus;
+    m_currentState.meetSe2Mirror = controls.mirror;
+    m_cachedState.meetSe2Mirror = controls.mirror;
     m_currentState.autoFramingEnabled = controls.autoFraming.value_or(false);
     m_currentState.meetSe2FramingMode = controls.framingMode.value_or(m_config.getSettings().meetSe2FramingMode);
     m_currentState.meetSe2Gestures = controls.gestures;
@@ -360,13 +364,22 @@ void CameraController::updateV4l2State()
         }
     }
 
-    if (m_v4l2HdrSupported || m_v4l2AutoFramingSupported ||
+    if (m_v4l2HdrSupported || m_v4l2AutoFramingSupported || m_currentState.meetSe2FaceFocus ||
+        m_currentState.meetSe2Mirror ||
         m_currentState.meetSe2NoiseReduction || m_currentState.meetSe2AudioAutoGain ||
         m_currentState.meetSe2RadioDistance || m_currentState.meetSe2MicrophoneEnabled ||
         m_currentState.meetSe2StatusLightLevel || m_currentState.meetSe2AutoSleepSeconds) {
         const auto controls = m_v4l2.getMeetSe2Controls();
         if (m_v4l2HdrSupported && controls.hdr)
             m_currentState.hdrEnabled = *controls.hdr;
+        if (controls.faceFocus) {
+            m_currentState.meetSe2FaceFocus = controls.faceFocus;
+            m_cachedState.meetSe2FaceFocus = controls.faceFocus;
+        }
+        if (controls.mirror) {
+            m_currentState.meetSe2Mirror = controls.mirror;
+            m_cachedState.meetSe2Mirror = controls.mirror;
+        }
         if (controls.portraitRotation) {
             ++m_portraitRotationRevision;
             m_currentState.meetSe2PortraitRotation = *controls.portraitRotation;
@@ -519,6 +532,10 @@ void CameraController::disconnectFromCamera()
             m_v4l2AutoFramingSupported = false;
             m_v4l2AutoFramingSettle = QDeadlineTimer();
             m_currentState.meetSe2Gestures.reset();
+            m_currentState.meetSe2FaceFocus.reset();
+            m_cachedState.meetSe2FaceFocus.reset();
+            m_currentState.meetSe2Mirror.reset();
+            m_cachedState.meetSe2Mirror.reset();
             m_currentState.meetSe2NoiseReduction.reset();
             m_currentState.meetSe2AudioAutoGain.reset();
             m_currentState.meetSe2RadioDistance.reset();
@@ -1126,6 +1143,37 @@ bool CameraController::setFaceFocus(bool enabled)
     return executeCommand(enabled ? "Enable Face Focus" : "Disable Face Focus", [this, enabled]() {
         return m_device->cameraSetFaceFocusR(enabled);
     });
+}
+
+bool CameraController::setMeetSe2FaceFocus(bool enabled)
+{
+    if (!m_connected || !m_v4l2Only || !m_currentState.meetSe2FaceFocus || !m_v4l2.getAutoFocus())
+        return false;
+    if (!executeCommand(tr("Set Autofocus Mode"), [this, enabled]() {
+        return m_v4l2.setMeetSe2FaceFocus(enabled);
+    }))
+        return false;
+
+    m_currentState.meetSe2FaceFocus = enabled;
+    m_cachedState.meetSe2FaceFocus = enabled;
+    emit stateChanged(m_currentState);
+    return true;
+}
+
+bool CameraController::setMeetSe2Mirror(bool mirrored)
+{
+    if (!m_connected || !m_v4l2Only || !m_currentState.meetSe2Mirror)
+        return false;
+    if (!executeCommand(tr("Set Camera Output Mirror"), [this, mirrored]() {
+        return m_v4l2.setMeetSe2Mirror(mirrored);
+    })) {
+        return false;
+    }
+
+    m_currentState.meetSe2Mirror = mirrored;
+    m_cachedState.meetSe2Mirror = mirrored;
+    emit stateChanged(m_currentState);
+    return true;
 }
 
 bool CameraController::setFocusAbsolute(int position, bool autoFocus)

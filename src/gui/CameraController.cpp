@@ -86,8 +86,8 @@ void CameraController::connectToCamera()
     if (tryConnectMeetSe2())
         return;
 
-    // Defer SDK discovery until Linux exposes a camera that needs it. A Meet SE 2
-    // can disappear during USB passthrough and return on a different video node.
+    // Defer SDK discovery until Linux exposes a camera that needs it.
+    // A camera returning from USB passthrough can get a different video node.
     const auto sdkPath = m_selectedMeetSe2Port.empty() ? V4l2Backend::findOtherObsbotDevice() : std::string{};
     if (sdkPath.empty()) {
         waitForV4l2Device();
@@ -757,7 +757,7 @@ bool CameraController::setV4l2AutoFraming(bool enabled, MeetSe2FramingMode mode)
         return false;
     }
 
-    // The Meet SE 2 can keep reporting its old framing state for up to three seconds.
+    // Readback can lag a framing change by up to three seconds.
     m_v4l2AutoFramingSettle.setRemainingTime(3500);
     m_currentState.autoFramingEnabled = enabled;
     m_cachedState.autoFramingEnabled = enabled;

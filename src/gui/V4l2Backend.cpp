@@ -423,7 +423,6 @@ int V4l2Backend::setMeetSe2HDR(bool enabled) const
     if (!current) {
         result = -EIO;
     } else if (*current != enabled) {
-        // HDR opcode, one-byte payload, then the requested Off/On value.
         MeetSe2ExtensionPayload command{0x01, 0x01, static_cast<unsigned char>(enabled)};
         if (!queryMeetSe2Extension(fd, UVC_SET_CUR, command))
             result = -errno;

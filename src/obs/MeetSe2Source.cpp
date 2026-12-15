@@ -134,7 +134,7 @@ private:
         const auto address = V4l2Backend::meetSe2UsbAddress(device);
         const auto port = V4l2Backend::meetSe2UsbPort(device);
         if (address.empty() || port.empty() || (!m_capturePort.empty() && port != m_capturePort))
-            return QObject::tr("Meet SE 2 camera unavailable.");
+            return QObject::tr("Camera unavailable.");
 
         // Keep the auto-selected port through retries and scene changes.
         m_capturePort = port;

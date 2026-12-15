@@ -79,7 +79,7 @@ public:
         ioctl(m_fd, USBDEVFS_RELEASEINTERFACE, &streamInterface);
         usbdevfs_ioctl rebind{static_cast<int>(kStreamInterface), static_cast<int>(USBDEVFS_CONNECT), nullptr};
         if (ioctl(m_fd, USBDEVFS_IOCTL, &rebind) < 0 && errno != ENODEV && errno != EBUSY)
-            qWarning() << "Could not rebind the Meet SE 2 streaming driver:" << usbError();
+            qWarning() << "Could not rebind the USB streaming driver:" << usbError();
     }
 
 private:
@@ -134,16 +134,16 @@ QString MeetSe2Preview::capture()
     // Check for an active V4L2 stream before taking its USB interface.
     QFile video(m_videoDevicePath);
     if (!video.open(QIODevice::ReadWrite | QIODevice::ExistingOnly))
-        return tr("Could not open the Meet SE 2: %1").arg(video.errorString());
+        return tr("Could not open the camera: %1").arg(video.errorString());
     v4l2_requestbuffers buffers{};
     buffers.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buffers.memory = V4L2_MEMORY_MMAP;
     if (ioctl(video.handle(), VIDIOC_REQBUFS, &buffers) < 0)
-        return tr("Could not reserve the Meet SE 2 for high-speed capture: %1").arg(usbError());
+        return tr("Could not reserve the camera for high-speed capture: %1").arg(usbError());
     video.close();
 
     if (V4l2Backend::meetSe2UsbAddress(m_videoDevicePath.toStdString()) != m_usbAddress.toStdString())
-        return tr("The Meet SE 2 was disconnected.");
+        return tr("The camera was disconnected.");
 
     QFile usb(QStringLiteral("/dev/bus/usb/") + m_usbAddress);
     constexpr auto openFlags = QIODevice::ReadWrite | QIODevice::ExistingOnly | QIODevice::Unbuffered;
@@ -151,7 +151,7 @@ QString MeetSe2Preview::capture()
         // VirtualBox can expose the same usbfs node to a user with USB access.
         usb.setFileName(QStringLiteral("/dev/vboxusb/") + m_usbAddress);
         if (!usb.open(openFlags))
-            return tr("High-speed capture needs USB write access to the Meet SE 2. Install the camera’s udev rule.");
+            return tr("High-speed capture needs USB write access. Install the camera’s udev rule.");
     }
 
     // usbfs exposes the cached device descriptor at offset zero.
@@ -166,7 +166,7 @@ QString MeetSe2Preview::capture()
         return {};
     StreamingInterface stream(fd);
     if (!stream.claim())
-        return tr("Could not claim the Meet SE 2 USB stream: %1").arg(usbError());
+        return tr("Could not claim the USB streaming interface: %1").arg(usbError());
 
     // The standard format table omits 100 fps. GET_MIN on the streaming
     // probe returns the shortest interval for MJPEG format 1, frame 1.
@@ -177,7 +177,7 @@ QString MeetSe2Preview::capture()
         if (isInterruptionRequested())
             return {};
         if (probeTimer.hasExpired(2500))
-            return tr("This Meet SE 2 did not report the 1080p 100 fps USB mode.");
+            return tr("The camera did not report the 1080p 100 fps USB mode.");
         // A recent HDR or stream change can leave the probe temporarily unavailable.
         msleep(100);
     }
@@ -189,13 +189,13 @@ QString MeetSe2Preview::capture()
     if (!streamControl(fd, kSetCur, kProbe, candidate) ||
         !streamControl(fd, kGetCur, kProbe, negotiated) || negotiated[2] != 1 ||
         negotiated[3] != m_mode.frameIndex || qFromLittleEndian<quint32>(negotiated.data() + 4) != interval)
-        return tr("The Meet SE 2 could not negotiate %1.").arg(m_mode.id());
+        return tr("The camera could not negotiate %1.").arg(m_mode.id());
     if (isInterruptionRequested())
         return {};
     const auto payloadSize = qFromLittleEndian<quint32>(negotiated.data() + 22);
     if (payloadSize < 2 || payloadSize > 1024 * 1024 ||
         !streamControl(fd, kSetCur, kCommit, negotiated))
-        return tr("The Meet SE 2 could not start the high-speed USB stream.");
+        return tr("The camera could not start the high-speed USB stream.");
 
     QByteArray payload(payloadSize, Qt::Uninitialized);
     QByteArray frame;
@@ -208,14 +208,14 @@ QString MeetSe2Preview::capture()
 
     while (!isInterruptionRequested()) {
         if (frameTimer.hasExpired(kFrameTimeoutMs))
-            return tr("The Meet SE 2 stopped delivering high-speed video.");
+            return tr("The camera stopped delivering high-speed video.");
         const int size = ioctl(fd, USBDEVFS_BULK, &transfer);
         if (size < 0) {
             if (errno == ETIMEDOUT || errno == EINTR) {
                 discardFrame = true;
                 continue;
             }
-            return tr("Meet SE 2 USB capture failed: %1").arg(usbError());
+            return tr("USB capture failed: %1").arg(usbError());
         }
         if (size < 2)
             continue;

@@ -85,11 +85,19 @@ The optional native OBS source uses the same direct USB reader. An isolated libo
 | 720p120 | 1348 | 119.46 | 119.29 |
 | 720p150 | 1819 | 146.93 | 146.77 |
 
-Releasing each source restored standard 1080p60 V4L2 capture. With the OBS project set to 100 fps, its filter received about 100 fps even with a 720p120 or 720p150 camera source. These figures measure the source in OBS. The generic virtual-camera output uses a different path. A simulated output device verified YUYV byte order, odd-width padding, negotiated format checks, rate changes and bounded queuing. The running kernel lacked the v4l2loopback module for a live loopback test.
+Releasing each source restored standard 1080p60 V4L2 capture. With the OBS project set to 100 fps, its filter received about 100 fps even with a 720p120 or 720p150 camera source. A simulated device separately verified the virtual camera's YUYV byte order, odd-width padding, negotiated format checks, rate changes and bounded queuing.
 
 The direct OBS source retries while visible and keeps the selected physical USB port. An isolated libobs test held the V4L2 capture interface open and released it after the OBS source started. OBS received video about 3.8 seconds after release. Toggling the microphone in both directions also triggered two real USB restarts. The same OBS source resumed 1080p100 about 1.7 and 2.3 seconds after Linux saw the camera return. Frame timestamps stayed increasing, and the original microphone setting was restored. Hiding the source stopped retries and returned the interface to V4L2. A separate test destroyed a source while its selected port was missing and confirmed that it left the available camera free.
 
 **Auto Rotate** in the direct OBS source reads the orientation from VideoControl every 250 ms while enabled. OBS applies the rotation when rendering the source. A four-color test image confirmed both portrait directions, the raw orientation when the switch was off and retention of the last orientation during an unknown sensor reading. With the physical camera streaming and the two portrait statuses simulated, the OBS filter received approximately 99.5–100.0 fps at 1080p100, 118.0–119.5 fps at 720p120 and 150.0 fps at 720p150 while rendering the source in portrait. [OBS source rotation API](https://docs.obsproject.com/reference-sources#c.obs_source_set_async_rotation)
+
+### Linux virtual camera receiver measurements
+
+On Arch Linux with kernel `7.2.15-arch1-1` and v4l2loopback `0.15.4`, the GUI fed its 1080p100 direct USB preview to `/dev/video42`. The receiver negotiated 1920 × 1080 YUYV with a 3,840-byte stride and a configured rate of 100 fps. The user's `v4l2-ctl` run reported about 98 fps after the first interval.
+
+Two independent V4L2 receiver runs each measured 1,000 frames after a 30-frame warm-up. The first delivered **96.34 fps** and the second **95.85 fps**, with agreement between kernel timestamps and monotonic dequeue times in each run. Frame intervals ranged from 8.1 to 34.9 ms across both runs. Both runs had increasing timestamps, contiguous loopback sequence numbers, the expected buffer size on every frame, and zero consecutive matching full-buffer hashes. The loopback driver's `sustain_framerate` setting was off. The rate measures delivery from the GUI through the loopback device to the receiver.
+
+An ioctl trace confirmed that `v4l2-ctl` allocated two buffers with `VIDIOC_REQBUFS`, then received `ENOTTY` from a `VIDIOC_CREATE_BUFS` probe. Streaming started and buffers dequeued successfully.
 
 ## Vendor Extension Unit
 
@@ -185,7 +193,7 @@ Compute the data CRC over bytes 1 through `8 + chunk size`, inclusive, with offs
 
 Linux replay verified upload while awake and asleep and distinguished the original and replacement test images in the raw sleeping feed. A 4:4:4 JPEG passed the transfer checks and produced a solid green image. A baseline 4:2:0 JPEG displayed correctly. The Linux GUI fits JPEG or PNG input inside a 1536 × 864 canvas, fills unused space with black, encodes a baseline JPEG, and uploads it to the one verified custom slot. An upload replaces the image in that slot and selects **Custom** for the next sleep transition.
 
-An offscreen Qt test uploaded two PNGs through the file picker, recovered the Custom selection after reopening the camera, and verified the converted images in the raw sleeping feed. Resetting the transfer after sending only the first chunk of a replacement preserved the previously stored image.
+An offscreen Qt test uploaded two PNGs through the file picker, recovered the Custom selection after reopening the camera, and verified the converted images in the raw sleeping feed. Resetting the transfer after sending only the first chunk of a replacement preserved the previously stored image. The user also verified the custom sleep background on their setup.
 
 ### Auto Sleep timer
 
@@ -372,7 +380,7 @@ On firmware `1.4.13.1`, use Extension Unit 2, selector 2 with the 60-byte `SET_C
 
 The **Autofocus Mode** selector is in **Tracking**, beneath the focus slider and its **Auto** checkbox. The checkbox uses the standard V4L2 continuous autofocus control. The selector uses direct UVC and is disabled during manual focus. The camera retains its selected priority when continuous autofocus is turned off and back on.
 
-A Linux Qt test verified both priorities, manual focus behavior, external writes, and reading the current mode after reconnecting the app. A separate run repeated those checks during a 150-frame V4L2 capture at 1080p30. The camera stayed on the same USB address, and the test restored the initial focus settings. The test verified mode readback. Focus behavior with a face and a foreground object at different distances remains unmeasured.
+A Linux Qt test verified both priorities, manual focus behavior, external writes, and reading the current mode after reconnecting the app. A separate run repeated those checks during a 150-frame V4L2 capture at 1080p30. The camera stayed on the same USB address, and the test restored the initial focus settings. The user also verified autofocus on their setup.
 
 ### Gain and sharpness
 
@@ -497,18 +505,18 @@ This inventory compares the controls seen in OBSBOT Center for Windows with the 
 | Feature | What is available today | What to test next |
 |---|---|---|
 | Autofocus on/off | The **Auto** checkbox beside **Focus** in the **Tracking** tab uses the standard V4L2 continuous autofocus control. Clearing it enables the manual focus slider. | Already available. Linux readback reported continuous autofocus on. |
-| Autofocus mode (Global or Face) | **Tracking → Autofocus Mode** uses the [direct UVC priority control](#global-and-face-autofocus) when continuous autofocus is enabled. | Both priorities pass Linux readback. Focus behavior at different subject distances remains unmeasured. |
+| Autofocus mode (Global or Face) | **Tracking → Autofocus Mode** uses the [direct UVC priority control](#global-and-face-autofocus) when continuous autofocus is enabled. | Both priorities pass Linux readback. The user verified autofocus on their setup. |
 | Sleep background selection | **Camera Image → Sleep → Background** selects Black, Come back soon or an uploaded Custom image using [direct UVC](#sleep-background-selection). | Verified in the raw Linux stream. The next sleep transition applies the selection. |
-| Custom sleep background upload | The GUI uploads JPEG or PNG files to one [custom slot](#custom-sleep-background-upload) using direct UVC on firmware `v1.4.13.1` or later. | Verified after Windows-to-Linux USB handoff and during a Linux stream. Retention after a physical power cycle remains unverified. |
+| Custom sleep background upload | The GUI uploads JPEG or PNG files to one [custom slot](#custom-sleep-background-upload) using direct UVC on firmware `v1.4.13.1` or later. | Verified after Windows-to-Linux USB handoff, during a Linux stream, and by the user on their setup. |
 | Device-side mirror | The Tracking mirror checkbox uses [direct UVC](#device-side-mirror) when available. Creative FX supplies the software fallback. | Linux readback and raw-frame comparisons confirmed the camera-side flip. |
 | Camera Status Light and brightness | **Camera Image → Advanced Camera Settings** exposes the [status light and levels 1–3](#camera-status-light) over direct UVC. | The user confirmed the light works. Linux readback is verified for all levels. |
-| Firmware Version | The Meet SE 2 GUI and CLI use the direct selector 2 version read. Linux readback matched OBSBOT Center at `1.3.10.1`. | Verify the displayed version again after updating. |
+| Firmware Version | The Meet SE 2 GUI and CLI use the direct selector 2 version read. | Linux readback matched OBSBOT Center at `1.3.10.1` and after the update to `1.4.13.1`. |
 | Firmware Version Update and Manual Upgrade | OBSBOT Center's automatic update used two MTP transfers, documented below. The Linux app does not implement an updater. | Attribute the commands that enter and advance the update stages. Check whether local file selection uses the same stages. |
 | Restore Factory Settings | The SDK declares a factory-reset API. The Linux app does not expose a Meet SE 2 hardware reset. | Treat as a separate test after recording the device settings and custom backgrounds. Determine which settings are reset and whether the device reconnects. |
 | Auto Orientation | **Camera Auto Orientation** in the GUI controls the camera's upside-down correction separately from the preview's rotation lock. | The raw portrait stream needs host rotation in both settings. |
 | Built-in microphone configuration | The Linux app exposes Noise Reduction, Auto Gain, Radio Distance and Disable Microphone. The fixed-speaker test confirmed a level change for each distance setting. | Measure pickup at known physical distances with a calibrated source. |
 | High-Resolution Mode | The GUI confirms the restart and reads the setting after reconnecting. Off makes the direct USB high-frame-rate modes available in the preview. | Available on supported Meet SE 2 firmware from `1.4.13.1`. [Firmware release notes](https://www.obsbot.com/download/obsbot-meet-se/) |
-| 1080p/100 in OBS and other webcam clients | The GUI captures the rate directly. The optional native OBS source also receives decoded frames through the shared direct USB capture path. Standard V4L2 enumeration still lists 60 fps for the physical node. | Measure the generic virtual output with a real v4l2loopback device, including receiver frame timestamps and duplicates. |
+| 1080p/100 in OBS and other webcam clients | The optional native OBS source measured about 99.6 fps. The [virtual webcam receiver](#linux-virtual-camera-receiver-measurements) measured about 96–98 fps at 1080p. Standard V4L2 enumeration still lists 60 fps for the physical node. | Verified on Arch Linux through the direct OBS source and a live v4l2loopback device. |
 
 The GUI rotation, rotation lock and Creative FX horizontal mirror were checked against a synthetic four-color image.
 

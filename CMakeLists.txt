@@ -137,12 +137,3 @@ if(OBSBOT_BUILD_OBS_SOURCE)
     target_link_libraries(obsbot-meet-se2 PRIVATE OBS::libobs Qt6::Gui Threads::Threads)
     set_target_properties(obsbot-meet-se2 PROPERTIES PREFIX "")
 endif()
-
-# Explicit target because running this check takes the webcam streaming interface.
-add_executable(meet-se2-capture-check EXCLUDE_FROM_ALL
-    src/cli/meet_se2_capture_check.cpp
-    src/gui/MeetSe2Preview.cpp
-    src/gui/V4l2Backend.cpp
-)
-target_include_directories(meet-se2-capture-check PRIVATE src/gui src/common)
-target_link_libraries(meet-se2-capture-check PRIVATE Qt6::Gui)

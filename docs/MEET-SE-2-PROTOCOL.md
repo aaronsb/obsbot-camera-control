@@ -60,12 +60,7 @@ Start with the same 26-byte `GET_MIN` block and fixed-interval hint. Select MJPE
 
 The USB capture reported zero payload errors in the three measured streams. Standard V4L2 capture resumed at 1080p60. The GUI requests the exact returned interval (66666 for 150 fps). Each fast mode delivered a decoded preview and a snapshot, switched back to the standard preview and reopened from its saved format ID.
 
-To repeat the decoded-frame check, close any preview using the camera and substitute its Linux video node below. The check measures five seconds per mode after a one-second warmup and discards the images.
-
-```bash
-cmake --build build --target meet-se2-capture-check
-./bin/meet-se2-capture-check /dev/video0
-```
+The decoded-frame check measured five seconds per mode after a one-second warmup and discarded the images.
 
 | Mode | Decoded frames | Average fps | Arrival gaps above 1.5 frame periods |
 |---|---:|---:|---:|

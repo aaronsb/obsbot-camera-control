@@ -1,6 +1,7 @@
 #ifndef V4L2BACKEND_H
 #define V4L2BACKEND_H
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -130,6 +131,8 @@ public:
         std::optional<bool> microphoneEnabled;
         std::optional<int> statusLightLevel;
         std::optional<bool> sleeping;
+        std::optional<int> sleepBackgroundIndex;
+        bool hasCustomSleepBackground = false;
         std::optional<int> autoSleepSeconds;
         std::optional<bool> microphoneDuringSleep;
     };
@@ -140,6 +143,7 @@ public:
     std::optional<bool> getMeetSe2AutoOrientation() const;
     static constexpr int kMeetSe2LegacyAutoSleepLimit = 32767;
     static constexpr int kMeetSe2AutoSleepLimit = 65535;
+    static constexpr int kMeetSe2CustomSleepBackgroundIndex = 3;
     std::optional<int> getMeetSe2WideAutoSleepSeconds() const;
     int setMeetSe2HDR(bool enabled) const;
     int setMeetSe2FaceFocus(bool enabled) const;
@@ -154,6 +158,8 @@ public:
     int setMeetSe2MicrophoneEnabled(bool enabled) const;
     int setMeetSe2StatusLightLevel(int level) const;
     int setMeetSe2Sleeping(bool sleeping) const;
+    int setMeetSe2SleepBackground(int index) const;
+    int uploadMeetSe2SleepBackground(const uint8_t *jpeg, size_t size) const;
     int setMeetSe2AutoSleepSeconds(int seconds, bool wideTimer) const;
     int setMeetSe2MicrophoneDuringSleep(bool enabled) const;
 

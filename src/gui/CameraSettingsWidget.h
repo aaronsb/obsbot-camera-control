@@ -168,6 +168,9 @@ private:
     QCheckBox *m_disableMicrophoneCheckBox;
     QGroupBox *m_sleepGroupBox;
     QPushButton *m_sleepButton;
+    QLabel *m_sleepBackgroundLabel;
+    QComboBox *m_sleepBackgroundCombo;
+    QPushButton *m_uploadSleepBackgroundButton;
     QCheckBox *m_autoSleepCheckBox;
     QWidget *m_autoSleepTimeout;
     QSpinBox *m_autoSleepHours;
@@ -199,6 +202,7 @@ private:
     void updateV4l2ImageControls(const CameraController::CameraState &state);
     void updateMicrophoneControls(const CameraController::CameraState &state);
     void updateSleepControls(const CameraController::CameraState &state);
+    void uploadSleepBackground();
     int autoSleepTimeoutSeconds() const;
     void setAutoSleepTimeoutSeconds(int seconds);
 

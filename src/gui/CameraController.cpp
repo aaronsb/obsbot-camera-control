@@ -38,6 +38,14 @@ CameraController::CameraController(QObject *parent)
     connect(&m_meetSe2RestartTimer, &QTimer::timeout,
             this, &CameraController::pollMeetSe2Restart);
 
+    connect(&m_meetSe2SleepBackgroundUpload, &QFutureWatcher<int>::finished, this, [this] {
+        m_meetSe2SleepBackgroundUploadPending = false;
+        if (m_connected && m_v4l2Only)
+            updateV4l2State();
+        if (const int result = m_meetSe2SleepBackgroundUpload.result())
+            emit commandFailed(tr("Upload Sleep Background"), result);
+    });
+
     connect(&m_portraitRotationRead, &QFutureWatcher<PortraitRotationRead>::finished, this, [this] {
         m_portraitRotationReadPending = false;
         const auto reading = m_portraitRotationRead.result();
@@ -56,6 +64,7 @@ CameraController::CameraController(QObject *parent)
 
 CameraController::~CameraController()
 {
+    m_meetSe2SleepBackgroundUpload.waitForFinished();
     // close() joins the SDK's detection threads, so no device-changed callback
     // can run once the controller is gone. Release the device first.
     m_device.reset();
@@ -295,6 +304,10 @@ void CameraController::connectV4l2(const std::string &devicePath, bool initializ
     m_cachedState.meetSe2HighResolutionMode = m_currentState.meetSe2HighResolutionMode;
     m_cachedState.meetSe2AutoOrientation = m_currentState.meetSe2AutoOrientation;
     m_currentState.meetSe2Sleeping = controls.sleeping;
+    m_currentState.meetSe2SleepBackgroundIndex = controls.sleepBackgroundIndex;
+    m_cachedState.meetSe2SleepBackgroundIndex = controls.sleepBackgroundIndex;
+    m_currentState.meetSe2HasCustomSleepBackground = controls.hasCustomSleepBackground;
+    m_cachedState.meetSe2HasCustomSleepBackground = controls.hasCustomSleepBackground;
     const auto wideTimer = controls.autoSleepSeconds ? m_v4l2.getMeetSe2WideAutoSleepSeconds() : std::nullopt;
     m_currentState.meetSe2AutoSleepSeconds = wideTimer ? wideTimer : controls.autoSleepSeconds;
     m_currentState.meetSe2AutoSleepLimit = wideTimer ? V4l2Backend::kMeetSe2AutoSleepLimit
@@ -368,7 +381,8 @@ void CameraController::updateV4l2State()
         m_currentState.meetSe2Mirror ||
         m_currentState.meetSe2NoiseReduction || m_currentState.meetSe2AudioAutoGain ||
         m_currentState.meetSe2RadioDistance || m_currentState.meetSe2MicrophoneEnabled ||
-        m_currentState.meetSe2StatusLightLevel || m_currentState.meetSe2AutoSleepSeconds) {
+        m_currentState.meetSe2StatusLightLevel || m_currentState.meetSe2AutoSleepSeconds ||
+        m_currentState.meetSe2SleepBackgroundIndex) {
         const auto controls = m_v4l2.getMeetSe2Controls();
         if (m_v4l2HdrSupported && controls.hdr)
             m_currentState.hdrEnabled = *controls.hdr;
@@ -420,6 +434,12 @@ void CameraController::updateV4l2State()
         if (controls.sleeping) {
             m_currentState.meetSe2Sleeping = controls.sleeping;
             m_cachedState.meetSe2Sleeping = controls.sleeping;
+        }
+        if (controls.sleepBackgroundIndex) {
+            m_currentState.meetSe2SleepBackgroundIndex = controls.sleepBackgroundIndex;
+            m_cachedState.meetSe2SleepBackgroundIndex = controls.sleepBackgroundIndex;
+            m_currentState.meetSe2HasCustomSleepBackground = controls.hasCustomSleepBackground;
+            m_cachedState.meetSe2HasCustomSleepBackground = controls.hasCustomSleepBackground;
         }
         const auto autoSleepSeconds = m_currentState.meetSe2AutoSleepLimit == V4l2Backend::kMeetSe2AutoSleepLimit
             ? m_v4l2.getMeetSe2WideAutoSleepSeconds() : controls.autoSleepSeconds;
@@ -544,6 +564,8 @@ void CameraController::disconnectFromCamera()
             m_currentState.meetSe2AutoOrientation.reset();
             m_currentState.meetSe2StatusLightLevel.reset();
             m_currentState.meetSe2Sleeping.reset();
+            m_currentState.meetSe2SleepBackgroundIndex.reset();
+            m_currentState.meetSe2HasCustomSleepBackground = false;
             m_currentState.meetSe2AutoSleepSeconds.reset();
             m_currentState.meetSe2MicrophoneDuringSleep.reset();
             m_cachedState.meetSe2NoiseReduction.reset();
@@ -554,6 +576,8 @@ void CameraController::disconnectFromCamera()
             m_cachedState.meetSe2AutoOrientation.reset();
             m_cachedState.meetSe2StatusLightLevel.reset();
             m_cachedState.meetSe2Sleeping.reset();
+            m_cachedState.meetSe2SleepBackgroundIndex.reset();
+            m_cachedState.meetSe2HasCustomSleepBackground = false;
             m_cachedState.meetSe2AutoSleepSeconds.reset();
             m_cachedState.meetSe2MicrophoneDuringSleep.reset();
             m_meetSe2GestureSettle = QDeadlineTimer();
@@ -868,6 +892,48 @@ bool CameraController::setMeetSe2Sleeping(bool sleeping)
     });
 }
 
+bool CameraController::setMeetSe2SleepBackground(int index)
+{
+    if (!m_connected || !m_v4l2Only || !m_currentState.meetSe2SleepBackgroundIndex ||
+        m_meetSe2SleepBackgroundUploadPending)
+        return false;
+    if (!executeCommand(tr("Set Sleep Background"), [this, index]() {
+        return m_v4l2.setMeetSe2SleepBackground(index);
+    }))
+        return false;
+
+    m_currentState.meetSe2SleepBackgroundIndex = index;
+    m_cachedState.meetSe2SleepBackgroundIndex = index;
+    emit stateChanged(m_currentState);
+    return true;
+}
+
+bool CameraController::canUploadMeetSe2SleepBackground() const
+{
+    return m_connected && m_v4l2Only && m_currentState.meetSe2SleepBackgroundIndex &&
+           QVersionNumber::fromString(m_cameraInfo.version) >= QVersionNumber{1, 4, 13, 1};
+}
+
+bool CameraController::uploadMeetSe2SleepBackground(const QByteArray &jpeg)
+{
+    if (!canUploadMeetSe2SleepBackground() || m_meetSe2SleepBackgroundUploadPending)
+        return false;
+    const auto path = m_v4l2.devicePath();
+    const auto address = V4l2Backend::meetSe2UsbAddress(path);
+    if (address.empty())
+        return false;
+
+    m_meetSe2SleepBackgroundUploadPending = true;
+    m_meetSe2SleepBackgroundUpload.setFuture(QtConcurrent::run([path, address, jpeg] {
+        V4l2Backend camera;
+        if (V4l2Backend::meetSe2UsbAddress(path) != address || !camera.open(path))
+            return -ENODEV;
+        return camera.uploadMeetSe2SleepBackground(reinterpret_cast<const uint8_t *>(jpeg.constData()), jpeg.size());
+    }));
+    emit stateChanged(m_currentState);
+    return true;
+}
+
 bool CameraController::setMeetSe2AutoSleepSeconds(int seconds)
 {
     if (!m_connected || !m_v4l2Only || !m_currentState.meetSe2AutoSleepSeconds)
@@ -936,7 +1002,7 @@ bool CameraController::setMeetSe2StatusLightLevel(int level)
 
 bool CameraController::changeMeetSe2RestartSetting(MeetSe2RestartSetting setting, bool enabled)
 {
-    if (!m_connected || !m_v4l2Only || m_meetSe2Restart)
+    if (!m_connected || !m_v4l2Only || m_meetSe2Restart || m_meetSe2SleepBackgroundUploadPending)
         return false;
     const bool microphone = setting == MeetSe2RestartSetting::Microphone;
     const auto current = microphone ? m_currentState.meetSe2MicrophoneEnabled : m_currentState.meetSe2HighResolutionMode;

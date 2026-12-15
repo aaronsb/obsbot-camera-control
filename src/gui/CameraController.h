@@ -2,6 +2,7 @@
 #define CAMERACONTROLLER_H
 
 #include <QObject>
+#include <QByteArray>
 #include <QDeadlineTimer>
 #include <QFutureWatcher>
 #include <QTimer>
@@ -52,6 +53,8 @@ public:
         std::optional<bool> meetSe2AutoOrientation;
         std::optional<int> meetSe2StatusLightLevel;
         std::optional<bool> meetSe2Sleeping;
+        std::optional<int> meetSe2SleepBackgroundIndex;
+        bool meetSe2HasCustomSleepBackground = false;
         std::optional<int> meetSe2AutoSleepSeconds;
         int meetSe2AutoSleepLimit = V4l2Backend::kMeetSe2LegacyAutoSleepLimit;
         std::optional<bool> meetSe2MicrophoneDuringSleep;
@@ -148,6 +151,10 @@ public:
     bool setMeetSe2AutoOrientation(bool enabled);
     bool setMeetSe2StatusLightLevel(int level);
     bool setMeetSe2Sleeping(bool sleeping);
+    bool setMeetSe2SleepBackground(int index);
+    bool canUploadMeetSe2SleepBackground() const;
+    bool isMeetSe2SleepBackgroundUploading() const { return m_meetSe2SleepBackgroundUploadPending; }
+    bool uploadMeetSe2SleepBackground(const QByteArray &jpeg);
     bool setMeetSe2AutoSleepSeconds(int seconds);
     bool setMeetSe2MicrophoneDuringSleep(bool enabled);
 
@@ -249,6 +256,8 @@ private:
     };
     std::optional<MeetSe2Restart> m_meetSe2Restart;
     QTimer m_meetSe2RestartTimer;
+    QFutureWatcher<int> m_meetSe2SleepBackgroundUpload;
+    bool m_meetSe2SleepBackgroundUploadPending = false;
     struct PortraitRotationRead {
         quint64 revision;
         std::optional<int> degrees;

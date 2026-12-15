@@ -3,6 +3,7 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <dirent.h>
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
@@ -31,7 +32,10 @@ constexpr uint16_t kMeetSe2SetAutoOrientation = 0x3ec2;
 constexpr uint16_t kMeetSe2GetAutoSleep = 0xa182;
 constexpr uint16_t kMeetSe2SetAutoSleep = 0xa1c2;
 constexpr uint16_t kMeetSe2SetSleeping = 0xa0c2;
+constexpr uint8_t kMeetSe2SleepBackgroundUploadSelector = 5;
+constexpr uint16_t kMeetSe2SleepBackgroundChunkSize = 51;
 std::mutex meetSe2FramedMutex;
+std::mutex meetSe2SleepBackgroundMutex;
 uint16_t meetSe2FrameSequence = 1;
 
 bool queryMeetSe2Extension(int fd, unsigned char request, MeetSe2ExtensionPayload &data, uint8_t selector = 6)
@@ -49,6 +53,17 @@ void writeLe16(MeetSe2ExtensionPayload &payload, size_t offset, uint16_t value)
 uint16_t readLe16(const MeetSe2ExtensionPayload &payload, size_t offset)
 {
     return payload[offset] | (payload[offset + 1] << 8);
+}
+
+void writeLe32(MeetSe2ExtensionPayload &payload, size_t offset, uint32_t value)
+{
+    writeLe16(payload, offset, value & 0xffff);
+    writeLe16(payload, offset + 2, value >> 16);
+}
+
+uint32_t readLe32(const MeetSe2ExtensionPayload &payload, size_t offset)
+{
+    return readLe16(payload, offset) | (uint32_t(readLe16(payload, offset + 2)) << 16);
 }
 
 uint16_t crc16Usb(const unsigned char *data, size_t size)
@@ -142,6 +157,10 @@ V4l2Backend::MeetSe2Controls readMeetSe2Controls(int fd)
         controls.audioAutoGain = status[0x19] != 0;
     if (status[0x09] == 1 || status[0x09] == 3)
         controls.sleeping = status[0x09] == 3;
+    if ((status[0x1a] & 0x03) == 0x03) {
+        controls.sleepBackgroundIndex = status[0x1b];
+        controls.hasCustomSleepBackground = (status[0x1a] & (1 << V4l2Backend::kMeetSe2CustomSleepBackgroundIndex)) != 0;
+    }
     const int timeout = readLe16(status, 0x0a);
     controls.autoSleepSeconds = timeout < 0x8000 ? timeout : timeout - 0x10000;
     if (status[0x10] <= 1)
@@ -606,6 +625,113 @@ int V4l2Backend::setMeetSe2Sleeping(bool sleeping) const
     const std::lock_guard<std::mutex> lock(meetSe2FramedMutex);
     const int result = sendMeetSe2Frame(fd, kMeetSe2CameraControl, kMeetSe2SetSleeping,
                                         meetSe2FrameSequence++, MeetSe2FrameArgument{uint32_t(sleeping)});
+    ::close(fd);
+    return result;
+}
+
+int V4l2Backend::setMeetSe2SleepBackground(int index) const
+{
+    if (index != 0 && index != 1 && index != kMeetSe2CustomSleepBackgroundIndex)
+        return -EINVAL;
+    if (meetSe2UsbAddress(m_devicePath).empty())
+        return -ENODEV;
+
+    const int fd = openDevice();
+    if (fd < 0)
+        return -errno;
+
+    const std::lock_guard<std::mutex> lock(meetSe2SleepBackgroundMutex);
+    if (index == kMeetSe2CustomSleepBackgroundIndex && !readMeetSe2Controls(fd).hasCustomSleepBackground) {
+        ::close(fd);
+        return -ENOENT;
+    }
+
+    MeetSe2ExtensionPayload command{0x0e, 0x02, 0x00, static_cast<uint8_t>(index)};
+    int result = -EIO;
+    if (queryMeetSe2Extension(fd, UVC_SET_CUR, command)) {
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            if (readMeetSe2Controls(fd).sleepBackgroundIndex == index) {
+                result = 0;
+                break;
+            }
+        }
+    } else {
+        result = -errno;
+    }
+    ::close(fd);
+    return result;
+}
+
+int V4l2Backend::uploadMeetSe2SleepBackground(const uint8_t *jpeg, size_t size) const
+{
+    if (!jpeg || size < 4 || size > UINT32_MAX || jpeg[0] != 0xff || jpeg[1] != 0xd8 ||
+        jpeg[size - 2] != 0xff || jpeg[size - 1] != 0xd9)
+        return -EINVAL;
+    if (meetSe2UsbAddress(m_devicePath).empty())
+        return -ENODEV;
+
+    const int fd = openDevice();
+    if (fd < 0)
+        return -errno;
+
+    const std::lock_guard<std::mutex> lock(meetSe2SleepBackgroundMutex);
+    const auto send = [fd](MeetSe2ExtensionPayload &payload) {
+        return queryMeetSe2Extension(fd, UVC_SET_CUR, payload, kMeetSe2SleepBackgroundUploadSelector);
+    };
+    const auto transfer = [&]() -> int {
+        // The fixed slot is separate from the two built-in images.
+        constexpr char path[] = "/app/private/mask3.jpg";
+        MeetSe2ExtensionPayload start{};
+        writeLe32(start, 1, static_cast<uint32_t>(size));
+        writeLe16(start, 5, kMeetSe2SleepBackgroundChunkSize);
+        std::copy_n(path, sizeof(path), start.begin() + 7);
+        if (!send(start))
+            return -errno;
+        std::this_thread::sleep_for(std::chrono::milliseconds(12));
+
+        uint32_t sequence = 0;
+        size_t offset = 0;
+        while (offset < size) {
+            const auto length = static_cast<uint16_t>(std::min<size_t>(kMeetSe2SleepBackgroundChunkSize, size - offset));
+            MeetSe2ExtensionPayload chunk{0x04};
+            writeLe32(chunk, 1, ++sequence);
+            writeLe16(chunk, 7, length);
+            std::copy_n(jpeg + offset, length, chunk.begin() + 9);
+            writeLe16(chunk, 5, crc16Usb(chunk.data() + 1, 8 + length));
+            if (!send(chunk))
+                return -errno;
+            offset += length;
+        }
+
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            MeetSe2ExtensionPayload reply{};
+            if (!queryMeetSe2Extension(fd, UVC_GET_CUR, reply, kMeetSe2SleepBackgroundUploadSelector))
+                return -errno;
+            if (reply[0] == 2 && readLe32(reply, 1) == sequence &&
+                readLe32(reply, 5) == size && readLe16(reply, 9) == kMeetSe2SleepBackgroundChunkSize)
+                return 0;
+        }
+        return -EIO;
+    };
+
+    int result = -EOPNOTSUPP;
+    if (readMeetSe2Controls(fd).sleepBackgroundIndex) {
+        MeetSe2ExtensionPayload reset{0x01};
+        if (send(reset)) {
+            result = transfer();
+            if (!send(reset) && result == 0)
+                result = -errno;
+        } else {
+            result = -errno;
+        }
+        if (result == 0) {
+            const auto controls = readMeetSe2Controls(fd);
+            if (!controls.hasCustomSleepBackground || controls.sleepBackgroundIndex != kMeetSe2CustomSleepBackgroundIndex)
+                result = -EIO;
+        }
+    }
     ::close(fd);
     return result;
 }

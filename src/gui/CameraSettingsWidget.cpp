@@ -2,9 +2,14 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QBuffer>
 #include <QDoubleSpinBox>
+#include <QFileDialog>
 #include <QFormLayout>
+#include <QImageReader>
+#include <QImageWriter>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -341,6 +346,21 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
     m_sleepButton = new QPushButton(tr("Sleep Camera"), m_sleepGroupBox);
     sleepLayout->addRow(m_sleepButton);
 
+    m_sleepBackgroundCombo = new QComboBox(m_sleepGroupBox);
+    m_sleepBackgroundCombo->addItem(tr("Black"), 0);
+    m_sleepBackgroundCombo->addItem(tr("Come back soon"), 1);
+    m_sleepBackgroundCombo->setAccessibleName(tr("Sleep background"));
+    m_sleepBackgroundCombo->setPlaceholderText(tr("Select a built-in background"));
+    m_sleepBackgroundCombo->setToolTip(tr("Applies the next time the camera goes to sleep."));
+    m_sleepBackgroundLabel = new QLabel(tr("Background"), m_sleepGroupBox);
+    m_sleepBackgroundLabel->setBuddy(m_sleepBackgroundCombo);
+    sleepLayout->addRow(m_sleepBackgroundLabel, m_sleepBackgroundCombo);
+
+    m_uploadSleepBackgroundButton = new QPushButton(tr("Upload Custom Background…"), m_sleepGroupBox);
+    m_uploadSleepBackgroundButton->setToolTip(tr("Upload a JPEG or PNG to the camera's custom sleep background slot."));
+    sleepLayout->addRow(m_uploadSleepBackgroundButton);
+    connect(m_uploadSleepBackgroundButton, &QPushButton::clicked, this, &CameraSettingsWidget::uploadSleepBackground);
+
     m_autoSleepCheckBox = new QCheckBox(tr("Auto Sleep"), m_sleepGroupBox);
     m_autoSleepTimeout = new QWidget(m_sleepGroupBox);
     auto *timeoutLayout = new QHBoxLayout(m_autoSleepTimeout);
@@ -371,6 +391,11 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
         const auto state = m_controller->getCurrentState();
         if (state.meetSe2Sleeping && m_controller->setMeetSe2Sleeping(!*state.meetSe2Sleeping))
             m_sleepButton->setEnabled(false);
+    });
+    connect(m_sleepBackgroundCombo, &QComboBox::activated, this, [this](int index) {
+        const int background = m_sleepBackgroundCombo->itemData(index).toInt();
+        if (!m_controller->setMeetSe2SleepBackground(background))
+            updateSleepControls(m_controller->getCurrentState());
     });
     connect(m_autoSleepCheckBox, &QCheckBox::clicked, this, [this](bool enabled) {
         const int seconds = autoSleepTimeoutSeconds();
@@ -813,6 +838,7 @@ void CameraSettingsWidget::updateMeetSe2AdvancedControls(const CameraController:
     const QSignalBlocker highResolutionBlocker(m_highResolutionModeCheckBox);
     const QSignalBlocker orientationBlocker(m_cameraAutoOrientationCheckBox);
     m_highResolutionModeCheckBox->setVisible(state.meetSe2HighResolutionMode.has_value());
+    m_highResolutionModeCheckBox->setEnabled(!m_controller->isMeetSe2SleepBackgroundUploading());
     m_highResolutionModeCheckBox->setChecked(state.meetSe2HighResolutionMode.value_or(false));
     m_cameraAutoOrientationCheckBox->setVisible(state.meetSe2AutoOrientation.has_value());
     m_cameraAutoOrientationCheckBox->setChecked(state.meetSe2AutoOrientation.value_or(false));
@@ -841,6 +867,7 @@ void CameraSettingsWidget::updateMicrophoneControls(const CameraController::Came
     m_radioDistanceLabel->setVisible(hasRadioDistance);
     m_radioDistanceCombo->setVisible(hasRadioDistance);
     m_disableMicrophoneCheckBox->setVisible(hasMicrophoneEnabled);
+    m_disableMicrophoneCheckBox->setEnabled(!m_controller->isMeetSe2SleepBackgroundUploading());
     m_microphoneGroupBox->setVisible(hasNoiseReduction || hasAutoGain || hasRadioDistance || hasMicrophoneEnabled);
 
     const QSignalBlocker noiseBlocker(m_noiseReductionCombo);
@@ -887,12 +914,34 @@ void CameraSettingsWidget::setAutoSleepTimeoutSeconds(int timeout)
 void CameraSettingsWidget::updateSleepControls(const CameraController::CameraState &state)
 {
     const bool hasSleep = state.meetSe2Sleeping.has_value();
+    const bool hasBackground = state.meetSe2SleepBackgroundIndex.has_value();
     const bool hasTimer = state.meetSe2AutoSleepSeconds.has_value();
     const bool hasMicrophone = state.meetSe2MicrophoneDuringSleep.has_value();
-    m_sleepGroupBox->setVisible(hasSleep || hasTimer || hasMicrophone);
+    m_sleepGroupBox->setVisible(hasSleep || hasBackground || hasTimer || hasMicrophone);
     m_sleepButton->setVisible(hasSleep);
     m_sleepButton->setEnabled(hasSleep);
     m_sleepButton->setText(state.meetSe2Sleeping.value_or(false) ? tr("Wake Camera") : tr("Sleep Camera"));
+
+    m_sleepBackgroundLabel->setVisible(hasBackground);
+    m_sleepBackgroundCombo->setVisible(hasBackground);
+    const bool uploading = m_controller->isMeetSe2SleepBackgroundUploading();
+    m_sleepBackgroundCombo->setEnabled(!uploading);
+    {
+        const QSignalBlocker backgroundBlocker(m_sleepBackgroundCombo);
+        constexpr int custom = V4l2Backend::kMeetSe2CustomSleepBackgroundIndex;
+        const int customItem = m_sleepBackgroundCombo->findData(custom);
+        if (state.meetSe2HasCustomSleepBackground && customItem < 0)
+            m_sleepBackgroundCombo->addItem(tr("Custom"), custom);
+        else if (!state.meetSe2HasCustomSleepBackground && customItem >= 0)
+            m_sleepBackgroundCombo->removeItem(customItem);
+        m_sleepBackgroundCombo->setCurrentIndex(m_sleepBackgroundCombo->findData(
+            state.meetSe2SleepBackgroundIndex.value_or(-1)));
+    }
+    m_uploadSleepBackgroundButton->setVisible(m_controller->canUploadMeetSe2SleepBackground());
+    m_uploadSleepBackgroundButton->setEnabled(!uploading);
+    const QString uploadText = state.meetSe2HasCustomSleepBackground
+        ? tr("Replace Custom Background…") : tr("Upload Custom Background…");
+    m_uploadSleepBackgroundButton->setText(uploading ? tr("Uploading…") : uploadText);
 
     m_autoSleepCheckBox->setVisible(hasTimer);
     m_autoSleepTimeout->setVisible(hasTimer);
@@ -916,6 +965,44 @@ void CameraSettingsWidget::updateSleepControls(const CameraController::CameraSta
     m_sleepMicrophoneCheckBox->setEnabled(state.meetSe2MicrophoneEnabled == true);
     const QSignalBlocker microphoneBlocker(m_sleepMicrophoneCheckBox);
     m_sleepMicrophoneCheckBox->setChecked(state.meetSe2MicrophoneDuringSleep.value_or(false));
+}
+
+void CameraSettingsWidget::uploadSleepBackground()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("Choose Sleep Background"), {},
+                                                     tr("Images (*.jpg *.jpeg *.png)"));
+    if (path.isEmpty())
+        return;
+
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    const QImage image = reader.read();
+    if (image.isNull()) {
+        QMessageBox::warning(this, tr("Sleep Background"), reader.errorString());
+        return;
+    }
+
+    const QSize outputSize(1536, 864);
+    const QImage scaled = image.scaled(outputSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    QImage background(outputSize, QImage::Format_RGB32);
+    background.fill(Qt::black);
+    {
+        QPainter painter(&background);
+        painter.drawImage((background.width() - scaled.width()) / 2,
+                          (background.height() - scaled.height()) / 2, scaled);
+    }
+
+    QByteArray jpeg;
+    QBuffer buffer(&jpeg);
+    QImageWriter writer(&buffer, "jpeg");
+    writer.setQuality(85);
+    writer.setProgressiveScanWrite(false);
+    if (!writer.write(background)) {
+        QMessageBox::warning(this, tr("Sleep Background"), writer.errorString());
+        return;
+    }
+    if (!m_controller->uploadMeetSe2SleepBackground(jpeg))
+        QMessageBox::warning(this, tr("Sleep Background"), tr("The camera is unavailable for upload."));
 }
 
 void CameraSettingsWidget::setV4l2Mode(bool v4l2Only, bool hdrSupported)

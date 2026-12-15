@@ -154,6 +154,39 @@ OBSBOT Center on firmware `v1.3.10.1` sent manual sleep and wake through Extensi
 
 The argument block is `04 00 bf fb 01 00 00 00` for Sleep and `04 00 be 07 00 00 00 00` for Wake. Selector 6 status byte `0x09` reports `01` when awake and `03` when asleep. The USB address stayed the same and status remained readable in both states. Linux replay during 1080p30 capture measured 60 distinct downsampled images across two seconds while awake, one repeated image across two seconds while asleep, and 60 distinct images again after wake. The camera continued streaming the replacement image while asleep. Sleep and wake also succeeded during direct 1080p100 capture without releasing the USB stream.
 
+### Sleep background selection
+
+OBSBOT Center on firmware `v1.4.13.1` sent the selection through Extension Unit 2, selector 6, using the 60-byte `SET_CUR` setup packet `21 01 00 06 00 02 3c 00`. Bytes 0–3 contain opcode `0x0e`, argument length `0x02`, Select action `0x00` and the background index. Zero-fill bytes 4–59.
+
+| Background | Payload prefix | Selector 6 status byte `0x1b` |
+|---|---|---|
+| Black | `0e 02 00 00` | `00` |
+| Come back soon | `0e 02 00 01` | `01` |
+| Custom | `0e 02 00 03` | `03` |
+
+Read selector 6 with `GET_CUR` setup `a1 81 00 06 00 02 3c 00`. The status block starts with `0x27`. Offset `0x1a` reports available backgrounds. It was `0x03` with the two built-ins and became `0x0b` when a custom image was uploaded. Bits 0, 1 and 3 correspond to the verified indices. Offset `0x1b` is the selected index and can change independently of the availability byte. Index 2 remains unverified.
+
+In a continuous 1080p60 MJPEG stream on Linux, the built-in and custom backgrounds appeared in the raw camera output. Changing the selection while asleep updated the status immediately and left the current sleep image in place. Waking the camera and putting it back to sleep applied the stored selection. The Linux GUI exposes these controls under **Camera Image → Sleep → Background** and sends the commands directly over UVC.
+
+### Custom sleep background upload
+
+On firmware `v1.4.13.1`, OBSBOT Center converted the 1920 × 1080 test image to a 1536 × 864 baseline 4:2:0 JPEG. It uploaded the resulting 22,125 bytes in 434 control transfers carrying image data. The camera stayed on its webcam interface throughout the upload.
+
+Send 60-byte messages through Extension Unit 2, selector 5, with `SET_CUR` setup `21 01 00 05 00 02 3c 00`. Zero-fill unused bytes. All lengths, sequences and checksums are little endian.
+
+| Message | Offsets and contents |
+|---|---|
+| Reset transfer | Byte 0 is `01`. Send before starting and again at the end. |
+| Start | Byte 0 is `00`. At offset 1 write the JPEG length as LE32. At offset 5 write the chunk size `51` as LE16. At offset 7 write the NUL-terminated ASCII path `/app/private/mask3.jpg`. |
+| Image data | Byte 0 is `04`. At offset 1 write a one-based LE32 sequence. At offset 5 write the LE16 CRC-16/USB. At offset 7 write the actual chunk size as LE16 and copy that many JPEG bytes at offset 9. |
+| Completion reply | Read with `GET_CUR` setup `a1 81 00 05 00 02 3c 00`. Byte 0 is `02` on completion. Offsets 1, 5 and 9 report the final sequence (LE32), the total JPEG length (LE32) and the configured chunk size (LE16). |
+
+Compute the data CRC over bytes 1 through `8 + chunk size`, inclusive, with offsets 5–6 zeroed. The command byte and trailing padding are outside the CRC. Wait about 12 ms after Start before sending image data. After a matching completion reply and the final Reset, selector 6 reports the custom image available and selected.
+
+Linux replay verified upload while awake and asleep and distinguished the original and replacement test images in the raw sleeping feed. A 4:4:4 JPEG passed the transfer checks and produced a solid green image. A baseline 4:2:0 JPEG displayed correctly. The Linux GUI fits JPEG or PNG input inside a 1536 × 864 canvas, fills unused space with black, encodes a baseline JPEG, and uploads it to the one verified custom slot. An upload replaces the image in that slot and selects **Custom** for the next sleep transition.
+
+An offscreen Qt test uploaded two PNGs through the file picker, recovered the Custom selection after reopening the camera, and verified the converted images in the raw sleeping feed. Resetting the transfer after sending only the first chunk of a replacement preserved the previously stored image.
+
 ### Auto Sleep timer
 
 Send the same 60-byte selector 6 `SET_CUR` used by HDR with opcode `0x0b`, argument length `0x02`, and signed LE16 seconds. Zero-fill bytes 4–59. Selector 6 status bytes `0x0a`–`0x0b` report the signed value. OBSBOT Center negated the selected timeout to disable its timer and restored the positive value to re-enable it.
@@ -465,8 +498,8 @@ This inventory compares the controls seen in OBSBOT Center for Windows with the 
 |---|---|---|
 | Autofocus on/off | The **Auto** checkbox beside **Focus** in the **Tracking** tab uses the standard V4L2 continuous autofocus control. Clearing it enables the manual focus slider. | Already available. Linux readback reported continuous autofocus on. |
 | Autofocus mode (Global or Face) | **Tracking → Autofocus Mode** uses the [direct UVC priority control](#global-and-face-autofocus) when continuous autofocus is enabled. | Both priorities pass Linux readback. Focus behavior at different subject distances remains unmeasured. |
-| Sleep background selection | Linux supports Sleep, Wake, Auto Sleep and the microphone setting during sleep. | Change between built-in backgrounds and check the sleeping stream in a separate capture app. |
-| Custom sleep background upload | The SDK has APIs for transferring image slots. The Meet SE 2 upload transport is unverified. | Capture a small test image upload on control and bulk endpoints. Check whether another capture app receives the image while the camera is asleep and after reconnect. |
+| Sleep background selection | **Camera Image → Sleep → Background** selects Black, Come back soon or an uploaded Custom image using [direct UVC](#sleep-background-selection). | Verified in the raw Linux stream. The next sleep transition applies the selection. |
+| Custom sleep background upload | The GUI uploads JPEG or PNG files to one [custom slot](#custom-sleep-background-upload) using direct UVC on firmware `v1.4.13.1` or later. | Verified after Windows-to-Linux USB handoff and during a Linux stream. Retention after a physical power cycle remains unverified. |
 | Device-side mirror | The Tracking mirror checkbox uses [direct UVC](#device-side-mirror) when available. Creative FX supplies the software fallback. | Linux readback and raw-frame comparisons confirmed the camera-side flip. |
 | Camera Status Light and brightness | **Camera Image → Advanced Camera Settings** exposes the [status light and levels 1–3](#camera-status-light) over direct UVC. | The user confirmed the light works. Linux readback is verified for all levels. |
 | Firmware Version | The Meet SE 2 GUI and CLI use the direct selector 2 version read. Linux readback matched OBSBOT Center at `1.3.10.1`. | Verify the displayed version again after updating. |

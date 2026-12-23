@@ -1,4 +1,5 @@
 #include "TrackingControlWidget.h"
+#include <algorithm>
 #include <QLabel>
 #include <dev/dev.hpp>
 
@@ -128,7 +129,6 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     // Zoom slider
     QHBoxLayout *zoomLayout = new QHBoxLayout();
     QLabel *zoomLabel = new QLabel("Zoom:", this);
-    zoomLabel->setFixedWidth(40);
     zoomLayout->addWidget(zoomLabel);
     m_zoomSlider = new QSlider(Qt::Horizontal, this);
     m_zoomSlider->setMinimum(100);  // 1.00x
@@ -144,7 +144,10 @@ TrackingControlWidget::TrackingControlWidget(CameraController *controller, QWidg
     // Focus slider
     QHBoxLayout *focusLayout = new QHBoxLayout();
     QLabel *focusLabel = new QLabel("Focus:", this);
-    focusLabel->setFixedWidth(40);
+    const int sliderLabelWidth = std::max(zoomLabel->sizeHint().width(),
+                                          focusLabel->sizeHint().width());
+    zoomLabel->setMinimumWidth(sliderLabelWidth);
+    focusLabel->setMinimumWidth(sliderLabelWidth);
     focusLayout->addWidget(focusLabel);
     m_focusSlider = new QSlider(Qt::Horizontal, this);
     m_focusSlider->setMinimum(0);

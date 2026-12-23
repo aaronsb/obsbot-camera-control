@@ -19,6 +19,7 @@
 #include <QFrame>
 #include <QStyle>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTabWidget>
@@ -41,6 +42,8 @@
 #include <algorithm>
 
 namespace {
+
+constexpr int kPreviewHeaderSpacing = 8;
 
 QString toCssColor(const QColor &color)
 {
@@ -244,18 +247,17 @@ void MainWindow::setupUI()
     m_previewCard = new QFrame(m_splitter);
     m_previewCard->setObjectName("previewCard");
     m_previewCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    m_previewCard->setMinimumWidth(520);
     QVBoxLayout *previewLayout = new QVBoxLayout(m_previewCard);
     previewLayout->setContentsMargins(16, 16, 16, 16);
     previewLayout->setSpacing(12);
 
     QHBoxLayout *previewHeader = new QHBoxLayout();
     previewHeader->setContentsMargins(0, 0, 0, 0);
-    previewHeader->setSpacing(8);
+    previewHeader->setSpacing(kPreviewHeaderSpacing);
 
-    QLabel *previewTitle = new QLabel(tr("Live Preview"), m_previewCard);
-    previewTitle->setObjectName("previewTitle");
-    previewHeader->addWidget(previewTitle);
+    m_previewTitle = new QLabel(tr("Live Preview"), m_previewCard);
+    m_previewTitle->setObjectName("previewTitle");
+    previewHeader->addWidget(m_previewTitle);
     previewHeader->addStretch();
 
     m_snapshotButton = new QPushButton(tr("Snapshot"), m_previewCard);
@@ -309,21 +311,20 @@ void MainWindow::setupUI()
     m_controlCard = new QFrame(m_splitter);
     m_controlCard->setObjectName("controlCard");
     m_controlCard->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    m_controlCard->setMinimumWidth(340);
 
     QVBoxLayout *controlLayout = new QVBoxLayout(m_controlCard);
     controlLayout->setContentsMargins(0, 0, 0, 0);
     controlLayout->setSpacing(0);
 
-    QScrollArea *controlScroll = new QScrollArea(m_controlCard);
-    controlScroll->setObjectName("controlScroll");
-    controlScroll->setWidgetResizable(true);
-    controlScroll->setFrameShape(QFrame::NoFrame);
-    controlScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    controlScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_controlScroll = new QScrollArea(m_controlCard);
+    m_controlScroll->setObjectName("controlScroll");
+    m_controlScroll->setWidgetResizable(true);
+    m_controlScroll->setFrameShape(QFrame::NoFrame);
+    // Only shows if a compositor makes the window smaller than its minimum
+    m_controlScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_controlScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 
-    QWidget *scrollContent = new QWidget(controlScroll);
-    scrollContent->setMinimumWidth(0);  // allow shrinking to viewport so content is not clipped
+    QWidget *scrollContent = new QWidget(m_controlScroll);
     QVBoxLayout *scrollLayout = new QVBoxLayout(scrollContent);
     scrollLayout->setContentsMargins(18, 20, 18, 20);
     scrollLayout->setSpacing(18);
@@ -537,8 +538,8 @@ void MainWindow::setupUI()
     m_statusLabel->setWordWrap(true);
     scrollLayout->addWidget(m_statusLabel);
 
-    controlScroll->setWidget(scrollContent);
-    controlLayout->addWidget(controlScroll);
+    m_controlScroll->setWidget(scrollContent);
+    controlLayout->addWidget(m_controlScroll);
 
     m_splitter->addWidget(m_previewCard);
     m_splitter->addWidget(m_controlCard);
@@ -574,18 +575,75 @@ void MainWindow::setupUI()
 
     m_previewCardMinWidth = m_previewCard->minimumWidth();
     m_previewCardMaxWidth = m_previewCard->maximumWidth();
-    m_dockedMinWidth = sizeHint().width();
-    // Minimum 720×480: preview + controls + margins/splitter
-    const int minWindowWidth = 720;
-    const int minWindowHeight = 480;
-    setMinimumSize(std::max(m_dockedMinWidth, minWindowWidth), minWindowHeight);
+    setMinimumHeight(480);
     setMaximumWidth(QWIDGETSIZE_MAX);
+    resize(1600, std::max(sizeHint().height(), 900));
 
-    const int desiredWidth = 1600;
-    const int desiredHeight = 900;
-    const int width = std::max(m_dockedMinWidth, desiredWidth);
-    const int height = std::max(sizeHint().height(), desiredHeight);
-    resize(width, height);
+    // Content widths change at runtime (camera model, preview formats, presets)
+    m_previewCard->installEventFilter(this);
+    scrollContent->installEventFilter(this);
+    updateResponsiveLayout();
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::LayoutRequest) {
+        updateResponsiveLayout();
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+// Side by side when both columns fit, otherwise preview above controls. Tiling
+// compositors ignore a window's minimum size and crop what does not fit, so the
+// window has to adapt to the width it is given.
+void MainWindow::updateResponsiveLayout()
+{
+    if (m_previewDetached) {
+        return;  // detachPreviewToWindow() manages the width
+    }
+
+    const int controlWidth = m_controlScroll->widget()->minimumSizeHint().width()
+        + m_controlScroll->verticalScrollBar()->sizeHint().width()
+        + 2 * m_controlCard->frameWidth();
+    m_controlCard->setMinimumWidth(controlWidth);
+
+    // The title is the one part of the preview header that can be dropped
+    const int titleWidth = m_previewTitle->sizeHint().width()
+        + kPreviewHeaderSpacing;
+    m_previewCard->layout()->activate();  // the hint is stale after toggling the title
+    const int previewHint = m_previewCard->minimumSizeHint().width();
+    const bool titleHidden = m_previewTitle->isHidden();
+    const int previewWidth = titleHidden ? previewHint + titleWidth : previewHint;
+    const int compactPreviewWidth = previewWidth - titleWidth;
+
+    const QMargins margins = m_mainLayout->contentsMargins();
+    const int available = width() - margins.left() - margins.right();
+
+    m_dockedMinWidth = std::max(controlWidth, compactPreviewWidth)
+        + margins.left() + margins.right();
+    setMinimumWidth(m_dockedMinWidth);
+
+    const bool stacked = available < previewWidth + m_splitter->handleWidth() + controlWidth;
+    m_previewTitle->setVisible(!stacked || available >= previewWidth);
+
+    const Qt::Orientation orientation = stacked ? Qt::Vertical : Qt::Horizontal;
+    if (m_splitter->orientation() == orientation) {
+        return;
+    }
+
+    m_splitter->setOrientation(orientation);
+    m_splitter->setStretchFactor(0, stacked ? 1 : 3);
+    m_splitter->setStretchFactor(1, stacked ? 1 : 2);
+    if (stacked) {
+        // Room for a 16:9 picture plus the header, but at most 45% of the height
+        const int total = height() - margins.top() - margins.bottom()
+            - m_splitter->handleWidth();
+        const int preview = std::min(available * 9 / 16 + 60, total * 45 / 100);
+        m_splitter->setSizes({preview, total - preview});
+    } else {
+        const int total = available - m_splitter->handleWidth();
+        m_splitter->setSizes({total * 3 / 5, total - total * 3 / 5});
+    }
 }
 
 void MainWindow::applyModernStyle()
@@ -782,6 +840,7 @@ void MainWindow::detachPreviewToWindow()
 
     m_preDetachSize = size();
     m_preDetachSplitter = m_splitter->sizes();
+    m_preDetachOrientation = m_splitter->orientation();
 
 #ifdef OBSBOT_DEBUG_GEOMETRY
     qDebug() << "DETACH: saving" << m_preDetachSize << "splitter" << m_preDetachSplitter;
@@ -873,6 +932,7 @@ void MainWindow::attachPreviewToPanel()
     }
     m_widthLocked = false;
     m_previewDetached = false;
+    updateResponsiveLayout();
 
 #ifdef OBSBOT_DEBUG_GEOMETRY
     qDebug() << "ATTACH: main window after layout" << size()
@@ -885,7 +945,8 @@ void MainWindow::attachPreviewToPanel()
         if (targetSize.isValid()) {
             resize(targetSize);
         }
-        if (!targetSplitter.isEmpty()) {
+        if (!targetSplitter.isEmpty()
+            && m_splitter->orientation() == m_preDetachOrientation) {
             m_splitter->setSizes(targetSplitter);
         }
 #ifdef OBSBOT_DEBUG_GEOMETRY
@@ -1444,6 +1505,7 @@ void MainWindow::changeEvent(QEvent *event)
 void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
+    updateResponsiveLayout();
 
 #ifdef OBSBOT_DEBUG_GEOMETRY
     // Debounce: only log once resizing settles (150ms idle)

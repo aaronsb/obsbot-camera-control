@@ -17,6 +17,7 @@
 #include "VideoEffectsWidget.h"
 
 class PreviewWindow;
+class QScrollArea;
 class QSplitter;
 class QStackedWidget;
 class QTabWidget;
@@ -85,6 +86,7 @@ private:
     void updateVirtualCameraAvailability(const QString &devicePath);
     void updateVirtualCameraStreamerState();
     void fitTabToCurrentPage();
+    void updateResponsiveLayout();
 
     // Controller
     CameraController *m_controller;
@@ -112,7 +114,9 @@ private:
     QFrame *m_previewCard;
     QStackedWidget *m_previewStack;
     QLabel *m_previewPlaceholder;
+    QLabel *m_previewTitle;
     QFrame *m_controlCard;
+    QScrollArea *m_controlScroll;
     QTabWidget *m_tabWidget;
     QFrame *m_statusBanner;
     QHBoxLayout *m_mainLayout;
@@ -143,6 +147,7 @@ private:
     int m_previewCardMaxWidth;
     QSize m_preDetachSize;
     QList<int> m_preDetachSplitter;
+    Qt::Orientation m_preDetachOrientation {Qt::Horizontal};
 
     // System tray
     QSystemTrayIcon *m_trayIcon;
@@ -155,6 +160,7 @@ private:
 
 protected:
     bool event(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void changeEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;

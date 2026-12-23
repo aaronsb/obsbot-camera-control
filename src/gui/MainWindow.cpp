@@ -39,6 +39,7 @@
 #include <iostream>
 #include <array>
 #include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -1056,15 +1057,31 @@ void MainWindow::onCameraConnected(const CameraController::CameraInfo &info)
     m_trackingWidget->setV4l2Mode(v4l2Mode);
     m_settingsWidget->setV4l2Mode(v4l2Mode);
 
+    m_connectStateApplied = false;
     QTimer::singleShot(100, this, [this]() {
+        const int trayPreset = std::exchange(m_pendingTrayPreset, -1);
+        m_trayConnectTimer->stop();
+        m_connectStateApplied = true;
         if (m_isCameraSwitch) {
             // Pull the new camera's actual state into the UI
             // without pushing the old camera's state back
             auto state = m_controller->getCurrentState();
             onStateChanged(state);
             m_isCameraSwitch = false;
+            m_ptzWidget->recallPreset(trayPreset);
         } else {
-            m_controller->applyCurrentStateToCamera(getUIState());
+            auto state = getUIState();
+            if (trayPreset >= 0) {
+                // Go straight to the preset instead of the last position first
+                const auto preset = m_ptzWidget->currentPresets()[static_cast<size_t>(trayPreset)];
+                state.pan = preset.pan;
+                state.tilt = preset.tilt;
+                state.zoom = preset.zoom;
+            }
+            m_controller->applyCurrentStateToCamera(state);
+        }
+        if (m_trayOpenedCamera) {
+            m_trayReleaseTimer->start();
         }
     });
 
@@ -1269,6 +1286,7 @@ void MainWindow::loadConfiguration()
         };
     }
     m_ptzWidget->applyPresetStates(presetStates);
+    updateTrayPresets();
 
     // Application settings - block signals to prevent saving during initialization
     m_startMinimizedCheckbox->blockSignals(true);
@@ -1538,6 +1556,7 @@ void MainWindow::onPresetUpdated(int index, double pan, double tilt, double zoom
 
     m_controller->getConfig().setSettings(settings);
     m_controller->saveConfig();
+    updateTrayPresets();
 }
 
 void MainWindow::populateCameraSelector()
@@ -1684,6 +1703,13 @@ void MainWindow::setupTrayIcon()
     m_trayMenu = new QMenu(this);
     QAction *showHideAction = m_trayMenu->addAction("Show/Hide");
     m_trayMenu->addSeparator();
+    for (int i = 0; i < static_cast<int>(m_trayPresetActions.size()); ++i) {
+        QAction *action = m_trayMenu->addAction(tr("Recall Preset %1").arg(i + 1));
+        connect(action, &QAction::triggered, this, [this, i]() { recallPresetFromTray(i); });
+        m_trayPresetActions[static_cast<size_t>(i)] = action;
+    }
+    updateTrayPresets();
+    m_trayMenu->addSeparator();
     QAction *quitAction = m_trayMenu->addAction("Quit");
 
     connect(showHideAction, &QAction::triggered, this, &MainWindow::onShowHideAction);
@@ -1694,8 +1720,64 @@ void MainWindow::setupTrayIcon()
     // Connect activation (click) signal
     connect(m_trayIcon, &QSystemTrayIcon::activated, this, &MainWindow::onTrayIconActivated);
 
+    const auto windowInUse = [this]() { return isVisible() && !isMinimized(); };
+
+    // Longer than the controller's settling period
+    m_trayReleaseTimer = new QTimer(this);
+    m_trayReleaseTimer->setSingleShot(true);
+    m_trayReleaseTimer->setInterval(4000);
+    connect(m_trayReleaseTimer, &QTimer::timeout, this, [this, windowInUse]() {
+        m_trayOpenedCamera = false;
+        if (!windowInUse()) {
+            m_controller->disconnectFromCamera();
+        }
+    });
+
+    // Drop the request if no camera turns up, so that plugging one in much
+    // later does not move it.
+    m_trayConnectTimer = new QTimer(this);
+    m_trayConnectTimer->setSingleShot(true);
+    m_trayConnectTimer->setInterval(15000);
+    connect(m_trayConnectTimer, &QTimer::timeout, this, [this, windowInUse]() {
+        m_pendingTrayPreset = -1;
+        m_trayOpenedCamera = false;
+        if (!windowInUse()) {
+            m_controller->disconnectFromCamera();
+        }
+        m_trayIcon->showMessage(tr("OBSBOT Control"),
+                                tr("Could not recall the preset: no camera found."),
+                                QSystemTrayIcon::Warning, 5000);
+    });
+
     // Show the tray icon
     m_trayIcon->show();
+}
+
+void MainWindow::updateTrayPresets()
+{
+    const auto presets = m_ptzWidget->currentPresets();
+    for (size_t i = 0; i < presets.size(); ++i) {
+        m_trayPresetActions[i]->setEnabled(presets[i].defined);
+    }
+}
+
+void MainWindow::recallPresetFromTray(int index)
+{
+    if (m_controller->isConnected() && m_connectStateApplied) {
+        m_ptzWidget->recallPreset(index);
+        if (m_trayOpenedCamera) {
+            m_trayReleaseTimer->start();
+        }
+        return;
+    }
+
+    // onCameraConnected() applies the preset
+    m_pendingTrayPreset = index;
+    if (!m_controller->isConnected()) {
+        m_trayOpenedCamera = true;
+        m_trayConnectTimer->start();
+        m_controller->connectToCamera();
+    }
 }
 
 void MainWindow::onTrayIconActivated(QSystemTrayIcon::ActivationReason reason)

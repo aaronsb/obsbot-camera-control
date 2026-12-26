@@ -103,6 +103,7 @@ void CameraPreviewWidget::setupUI()
 
     m_formatCombo = new QComboBox(this);
     m_formatCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    m_formatCombo->setMinimumWidth(70);  // long format names must not widen the window
     m_formatCombo->addItem(tr("Auto"), QStringLiteral("auto"));
     connect(m_formatCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &CameraPreviewWidget::onFormatSelectionChanged);

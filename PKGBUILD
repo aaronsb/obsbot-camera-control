@@ -15,6 +15,7 @@ _keywords=('obsbot' 'camera' 'webcam' 'ptz' 'streaming' 'conference' 'video' 'uv
 depends=(
     'qt6-base'
     'qt6-multimedia'
+    'libyuv'
     'glibc'
     # The two GCC runtime libraries the binaries and libdev.so link against.
     'libgcc'
@@ -104,4 +105,6 @@ package() {
         "${pkgdir}/usr/lib/modprobe.d/obsbot-virtual-camera.conf"
     install -Dm644 resources/systemd/obsbot-virtual-camera.service \
         "${pkgdir}/usr/lib/systemd/system/obsbot-virtual-camera.service"
+    install -Dm644 resources/udev/70-obsbot-meet-se-2.rules \
+        "${pkgdir}/usr/lib/udev/rules.d/70-obsbot-meet-se-2.rules"
 }

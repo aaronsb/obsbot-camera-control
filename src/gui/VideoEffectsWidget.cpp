@@ -47,6 +47,7 @@ QWidget *createLabeledSlider(const QString &label, QSlider *slider)
 
 VideoEffectsWidget::VideoEffectsWidget(QWidget *parent)
     : QWidget(parent)
+    , m_orientationGroup(nullptr)
     , m_horizontalFlipCheckBox(nullptr)
     , m_shadowColorButton(nullptr)
     , m_highlightColorButton(nullptr)
@@ -190,18 +191,18 @@ VideoEffectsWidget::VideoEffectsWidget(QWidget *parent)
     rootLayout->addWidget(effectsGroup);
 
     // Orientation
-    QGroupBox *orientationGroup = new QGroupBox(tr("Orientation"));
-    QVBoxLayout *orientationLayout = new QVBoxLayout(orientationGroup);
+    m_orientationGroup = new QGroupBox(tr("Orientation"), this);
+    QVBoxLayout *orientationLayout = new QVBoxLayout(m_orientationGroup);
     orientationLayout->setSpacing(6);
 
-    m_horizontalFlipCheckBox = new QCheckBox(tr("Mirror (horizontal flip)"), orientationGroup);
+    m_horizontalFlipCheckBox = new QCheckBox(tr("Mirror (horizontal flip)"), m_orientationGroup);
     m_horizontalFlipCheckBox->setChecked(m_settings.horizontalFlip);
     connect(m_horizontalFlipCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
         m_settings.horizontalFlip = checked;
         emitSettingsChanged();
     });
     orientationLayout->addWidget(m_horizontalFlipCheckBox);
-    rootLayout->addWidget(orientationGroup);
+    rootLayout->addWidget(m_orientationGroup);
 
     // Reset button
     QPushButton *resetButton = new QPushButton(tr("Reset Adjustments"), this);
@@ -210,6 +211,11 @@ VideoEffectsWidget::VideoEffectsWidget(QWidget *parent)
     rootLayout->addWidget(resetButton);
 
     rootLayout->addStretch(1);
+}
+
+void VideoEffectsWidget::setSoftwareMirrorAvailable(bool available)
+{
+    m_orientationGroup->setVisible(available);
 }
 
 void VideoEffectsWidget::applySettings(const FilterPreviewWidget::VideoEffectsSettings &settings)

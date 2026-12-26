@@ -11,6 +11,11 @@
 #include <algorithm>
 #include "CameraController.h"
 
+class QDoubleSpinBox;
+class QFormLayout;
+class QPushButton;
+class QSpinBox;
+
 /**
  * @brief Advanced camera settings (HDR, FOV, Focus, etc.)
  * Shown in: Expert mode only
@@ -23,7 +28,9 @@ public:
     explicit CameraSettingsWidget(CameraController *controller, QWidget *parent = nullptr);
 
     void updateFromState(const CameraController::CameraState &state);
-    void setV4l2Mode(bool v4l2Only);
+    void setV4l2Mode(bool v4l2Only, bool hdrSupported);
+    void refreshV4l2ImageControls();
+    void updateHDRAvailability(bool frameRateLimited, bool previewSettling);
 
     // Getters for current UI state
     bool isHDREnabled() const { return m_hdrCheckBox->isChecked(); }
@@ -129,6 +136,12 @@ private:
     CameraController *m_controller;
 
     QCheckBox *m_hdrCheckBox;
+    QCheckBox *m_highResolutionModeCheckBox;
+    QCheckBox *m_cameraAutoOrientationCheckBox;
+    QWidget *m_statusLightRow;
+    QCheckBox *m_statusLightCheckBox;
+    QSpinBox *m_statusLightBrightnessSpinBox;
+    QWidget *m_fovRow;
     QComboBox *m_fovComboBox;
     QCheckBox *m_faceAECheckBox;
     QCheckBox *m_faceFocusCheckBox;
@@ -143,6 +156,37 @@ private:
     QComboBox *m_whiteBalanceComboBox;
     QSlider *m_whiteBalanceKelvinSlider;
     QLabel *m_whiteBalanceKelvinLabel;
+    QWidget *m_whiteBalanceChannelControls;
+    QSpinBox *m_redBalanceSpinBox;
+    QSpinBox *m_blueBalanceSpinBox;
+    QGroupBox *m_microphoneGroupBox;
+    QLabel *m_noiseReductionLabel;
+    QComboBox *m_noiseReductionCombo;
+    QLabel *m_radioDistanceLabel;
+    QComboBox *m_radioDistanceCombo;
+    QCheckBox *m_microphoneAutoGainCheckBox;
+    QCheckBox *m_disableMicrophoneCheckBox;
+    QGroupBox *m_sleepGroupBox;
+    QPushButton *m_sleepButton;
+    QLabel *m_sleepBackgroundLabel;
+    QComboBox *m_sleepBackgroundCombo;
+    QPushButton *m_uploadSleepBackgroundButton;
+    QCheckBox *m_autoSleepCheckBox;
+    QWidget *m_autoSleepTimeout;
+    QSpinBox *m_autoSleepHours;
+    QSpinBox *m_autoSleepMinutes;
+    QSpinBox *m_autoSleepSeconds;
+    int m_autoSleepTimeoutLimit = V4l2Backend::kMeetSe2LegacyAutoSleepLimit;
+    QCheckBox *m_sleepMicrophoneCheckBox;
+    QWidget *m_v4l2ImageControls;
+    QFormLayout *m_v4l2ImageLayout;
+    QComboBox *m_exposureModeCombo;
+    QDoubleSpinBox *m_shutterTimeSpinBox;
+    QSpinBox *m_gainSpinBox;
+    QSpinBox *m_backlightCompensationSpinBox;
+    QComboBox *m_powerLineFrequencyCombo;
+    QSpinBox *m_sharpnessSpinBox;
+    QSpinBox *m_hueSpinBox;
 
     bool m_userInitiated;  // Track if change was user-initiated
     QTimer *m_commandTimer;  // Debounce timer for command completion
@@ -154,6 +198,13 @@ private:
     void applyControlRanges();
     void updateWhiteBalanceControls(int mode);
     void updateWhiteBalanceKelvinLabel(int value);
+    void updateMeetSe2AdvancedControls(const CameraController::CameraState &state);
+    void updateV4l2ImageControls(const CameraController::CameraState &state);
+    void updateMicrophoneControls(const CameraController::CameraState &state);
+    void updateSleepControls(const CameraController::CameraState &state);
+    void uploadSleepBackground();
+    int autoSleepTimeoutSeconds() const;
+    void setAutoSleepTimeoutSeconds(int seconds);
 
     QGroupBox *m_advancedGroupBox;
 };

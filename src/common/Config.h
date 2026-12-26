@@ -5,6 +5,8 @@
 #include <map>
 #include <vector>
 #include <array>
+#include <optional>
+#include "MeetSe2FramingMode.h"
 
 /**
  * @brief Configuration manager for OBSBOT camera settings
@@ -16,6 +18,8 @@
 class Config
 {
 public:
+    static constexpr int kManualWhiteBalanceChannels = 256;
+
     enum ValidationResult {
         Valid,
         MissingProperty,
@@ -50,6 +54,7 @@ public:
         // AI / Tracking
         int aiMode;           // Device::AiWorkModeType
         int aiSubMode;        // Device::AiSubModeType
+        MeetSe2FramingMode meetSe2FramingMode = MeetSe2FramingMode::UpperBody;
         bool autoZoom;        // Enable adaptive auto zoom
         int trackSpeed;       // Device::AiTrackSpeedType
 
@@ -62,7 +67,16 @@ public:
         int saturation;       // Typically 0-255 or similar range
         int whiteBalance;     // 0=Auto, 1=Daylight, 2=Fluorescent, etc.
         int whiteBalanceKelvin; // Manual Kelvin value (when whiteBalance==255)
+        std::optional<int> v4l2RedBalance;
+        std::optional<int> v4l2BlueBalance;
         int focus;            // Manual focus position (0-100, -1 = auto)
+        std::optional<int> v4l2ExposureMode;
+        std::optional<int> v4l2ShutterTime; // 100 microsecond units
+        std::optional<int> v4l2PowerLineFrequency;
+        std::optional<int> v4l2Gain;
+        std::optional<int> v4l2Sharpness;
+        std::optional<int> v4l2BacklightCompensation;
+        std::optional<int> v4l2Hue;
 
         // Audio
         bool audioAutoGain;   // Enable auto gain control for microphones

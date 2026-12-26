@@ -6,7 +6,13 @@
 #include <QMetaObject>
 #include <QMetaType>
 #include <QQueue>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QThread>
+
+#if defined(OBSBOT_HAVE_LIBYUV) && Q_BYTE_ORDER == Q_LITTLE_ENDIAN
+#include <libyuv/convert_from_argb.h>
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -27,6 +33,11 @@ QString errnoString()
 {
     return QString::fromLocal8Bit(strerror(errno));
 }
+
+#if defined(OBSBOT_HAVE_LIBYUV) && Q_BYTE_ORDER == Q_LITTLE_ENDIAN
+constexpr auto kConversionFormat = QImage::Format_ARGB32;
+#else
+constexpr auto kConversionFormat = QImage::Format_RGB888;
 
 inline uint8_t clampToByte(int value)
 {
@@ -55,23 +66,27 @@ YuvComponents rgbToYuv(uint8_t r, uint8_t g, uint8_t b)
     return {clampToByte(y), clampToByte(u), clampToByte(v)};
 }
 
+#endif
+
 bool convertRgbToYuyv(const QImage &image, QByteArray &outBuffer)
 {
     const int width = image.width();
     const int height = image.height();
-    if (width <= 0 || height <= 0) {
+    if (image.format() != kConversionFormat || width <= 0 || height <= 0 || width % 2 != 0) {
         return false;
     }
 
-    outBuffer.resize(width * height * 2);
+    outBuffer.resize(qsizetype(width) * height * 2);
     uint8_t *dst = reinterpret_cast<uint8_t *>(outBuffer.data());
 
+#if defined(OBSBOT_HAVE_LIBYUV) && Q_BYTE_ORDER == Q_LITTLE_ENDIAN
+    return libyuv::ARGBToYUY2(image.constBits(), image.bytesPerLine(), dst, width * 2, width, height) == 0;
+#else
     for (int y = 0; y < height; ++y) {
         const uint8_t *src = reinterpret_cast<const uint8_t *>(image.constScanLine(y));
-        uint8_t *rowPtr = dst + (y * width * 2);
+        uint8_t *rowPtr = dst + (qsizetype(y) * width * 2);
 
-        int x = 0;
-        for (; x + 1 < width; x += 2) {
+        for (int x = 0; x < width; x += 2) {
             const uint8_t *p0 = src + (x * 3);
             const uint8_t *p1 = src + ((x + 1) * 3);
 
@@ -86,19 +101,9 @@ bool convertRgbToYuyv(const QImage &image, QByteArray &outBuffer)
             rowPtr[(x * 2) + 2] = yuv1.y;
             rowPtr[(x * 2) + 3] = v;
         }
-
-        if (x < width) {
-            const uint8_t *p0 = src + (x * 3);
-            const YuvComponents yuv0 = rgbToYuv(p0[0], p0[1], p0[2]);
-
-            rowPtr[(x * 2) + 0] = yuv0.y;
-            rowPtr[(x * 2) + 1] = yuv0.u;
-            rowPtr[(x * 2) + 2] = yuv0.y;
-            rowPtr[(x * 2) + 3] = yuv0.v;
-        }
     }
-
     return true;
+#endif
 }
 
 } // namespace
@@ -139,6 +144,14 @@ public slots:
         closeDevice();
     }
 
+    void setFrameRate(double fps)
+    {
+        if (m_frameRate != fps) {
+            m_frameRate = fps;
+            m_deviceConfigured = false;
+        }
+    }
+
     void setForcedResolution(const QSize &resolution)
     {
         const QSize normalized = resolution.isValid() ? resolution : QSize();
@@ -163,19 +176,12 @@ public slots:
         }
 
         emit streamingStateChanged(m_enabled);
-
-        if (m_enabled && !m_frameQueue.isEmpty() && !m_processing) {
-            m_processing = true;
-            QMetaObject::invokeMethod(this, &VirtualCameraStreamerWorker::processNextFrame, Qt::QueuedConnection);
-        }
     }
 
+    // Called on the producer thread. Bound the queue before posting any Qt event.
     void processFrame(const QImage &frame)
     {
-        if (!m_enabled || frame.isNull()) {
-            return;
-        }
-
+        QMutexLocker lock(&m_queueMutex);
         if (m_frameQueue.size() >= 3) {
             m_frameQueue.dequeue(); // Drop oldest frame to avoid backlog
         }
@@ -202,18 +208,16 @@ signals:
 private:
     void processNextFrame()
     {
-        if (!m_enabled) {
-            m_processing = false;
-            clearQueue();
-            return;
+        QImage frame;
+        {
+            QMutexLocker lock(&m_queueMutex);
+            if (m_frameQueue.isEmpty()) {
+                m_processing = false;
+                return;
+            }
+            frame = m_frameQueue.dequeue();
         }
-
-        if (m_frameQueue.isEmpty()) {
-            m_processing = false;
-            return;
-        }
-
-        QImage image = prepareFrame(m_frameQueue.dequeue());
+        const QImage image = m_enabled ? prepareFrame(frame) : QImage();
         if (!image.isNull()) {
             const int width = image.width();
             const int height = image.height();
@@ -224,7 +228,8 @@ private:
             }
         }
 
-        if (!m_frameQueue.isEmpty() && m_enabled) {
+        QMutexLocker lock(&m_queueMutex);
+        if (!m_frameQueue.isEmpty()) {
             QMetaObject::invokeMethod(this, &VirtualCameraStreamerWorker::processNextFrame, Qt::QueuedConnection);
         } else {
             m_processing = false;
@@ -238,10 +243,10 @@ private:
         }
 
         QImage image = frame;
-        if (image.format() != QImage::Format_RGB888) {
-            image = image.convertToFormat(QImage::Format_RGB888);
+        if (image.format() != kConversionFormat) {
+            image = image.convertToFormat(kConversionFormat);
             if (image.isNull()) {
-                qCWarning(VirtualCameraLog) << "Failed to convert frame to RGB888 format";
+                qCWarning(VirtualCameraLog) << "Failed to convert frame for YUYV output";
                 return QImage();
             }
         }
@@ -271,10 +276,13 @@ private:
             }
         }
 
-        if (image.format() != QImage::Format_RGB888) {
-            image = image.convertToFormat(QImage::Format_RGB888);
+        if (image.format() != kConversionFormat) {
+            image = image.convertToFormat(kConversionFormat);
         }
 
+        // YUYV stores pairs of pixels. Pad the last column for odd-width input.
+        if (image.width() % 2 != 0)
+            return image.copy(0, 0, image.width() + 1, image.height());
         return image;
     }
 
@@ -332,6 +340,20 @@ private:
             return false;
         }
 
+        if (format.fmt.pix.width != static_cast<unsigned>(width) ||
+            format.fmt.pix.height != static_cast<unsigned>(height) ||
+            format.fmt.pix.pixelformat != V4L2_PIX_FMT_YUYV ||
+            format.fmt.pix.bytesperline != static_cast<unsigned>(width * 2)) {
+            emit errorOccurred(tr("The virtual camera requested an incompatible output format."));
+            return false;
+        }
+        if (m_frameRate > 0) {
+            v4l2_streamparm params{};
+            params.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+            params.parm.output.timeperframe = {1000, static_cast<quint32>(qRound(m_frameRate * 1000))};
+            if (ioctl(m_fd, VIDIOC_S_PARM, &params) < 0 && errno != ENOTTY && errno != EINVAL)
+                qCWarning(VirtualCameraLog) << "Could not set virtual camera frame rate:" << errnoString();
+        }
         return true;
     }
 
@@ -373,10 +395,11 @@ private:
 
     void clearQueue()
     {
+        QMutexLocker lock(&m_queueMutex);
         m_frameQueue.clear();
-        m_processing = false;
     }
 
+    double m_frameRate = 0;
     int m_fd;
     QString m_devicePath;
     bool m_enabled;
@@ -384,6 +407,7 @@ private:
     int m_frameWidth;
     int m_frameHeight;
     QSize m_forcedResolution;
+    QMutex m_queueMutex;
     QQueue<QImage> m_frameQueue;
     bool m_processing;
 };
@@ -448,6 +472,13 @@ void VirtualCameraStreamer::setEnabled(bool enabled)
         Qt::QueuedConnection);
 }
 
+void VirtualCameraStreamer::setFrameRate(double fps)
+{
+    ensureWorker();
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, fps] { worker->setFrameRate(fps); },
+                              Qt::QueuedConnection);
+}
+
 void VirtualCameraStreamer::setForcedResolution(const QSize &resolution)
 {
     const QSize normalized = resolution.isValid() ? resolution : QSize();
@@ -472,7 +503,7 @@ void VirtualCameraStreamer::onProcessedFrameReady(const QImage &frame)
     }
 
     ensureWorker();
-    scheduleFrameDelivery(frame);
+    m_worker->processFrame(frame);
 }
 
 void VirtualCameraStreamer::ensureWorker()
@@ -510,15 +541,6 @@ void VirtualCameraStreamer::ensureWorker()
     QMetaObject::invokeMethod(m_worker,
         [worker = m_worker, enabledCopy]() {
             worker->setEnabled(enabledCopy);
-        },
-        Qt::QueuedConnection);
-}
-
-void VirtualCameraStreamer::scheduleFrameDelivery(const QImage &frame)
-{
-    QMetaObject::invokeMethod(m_worker,
-        [worker = m_worker, image = frame]() {
-            worker->processFrame(image);
         },
         Qt::QueuedConnection);
 }

@@ -77,7 +77,10 @@ public:
 
     void setVideoEffects(const VideoEffectsSettings &settings);
     VideoEffectsSettings videoEffects() const { return m_effectSettings; }
+    void setFrameRotation(int degrees);
+    QSize rotatedFrameSize(const QSize &sourceSize) const;
     void updateVideoFrame(const QVideoFrame &frame);
+    void updateImage(QImage image);
 
 signals:
     void processedFrameReady(const QImage &frame);
@@ -96,10 +99,11 @@ private:
     void applyEffectsUniforms();
     QVector3D srgbColorToLinearVec3(const QColor &color) const;
 
-    QSizeF frameAspectSize() const;
+    int frameRotation(const QSize &sourceSize) const;
     void cleanupGLResources();
 
     QImage m_currentImage;
+    int m_frameRotation = 0;
     bool m_textureDirty;
     bool m_emitPending;
     VideoEffectsSettings m_effectSettings;

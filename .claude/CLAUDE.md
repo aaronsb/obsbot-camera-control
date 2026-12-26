@@ -239,7 +239,8 @@ Manual test checklist before release:
 - qt6-base
 - qt6-multimedia
 - glibc
-- gcc-libs
+- libgcc
+- libstdc++
 
 **Optional**:
 - v4l2loopback-dkms (virtual camera)

@@ -34,6 +34,7 @@ public:
     };
     void applyPresetStates(const std::array<PresetState, 3> &presets);
     std::array<PresetState, 3> currentPresets() const;
+    void recallPreset(int index);
 
     struct ImagePresetState {
         bool defined;

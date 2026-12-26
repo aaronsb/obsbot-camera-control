@@ -121,12 +121,16 @@ void PTZControlWidget::onRecallPreset()
     if (!button) {
         return;
     }
-    int index = button->property("presetIndex").toInt();
+    recallPreset(button->property("presetIndex").toInt());
+}
+
+void PTZControlWidget::recallPreset(int index)
+{
     if (index < 0 || index >= static_cast<int>(m_presets.size())) {
         return;
     }
 
-    auto &preset = m_presets[static_cast<size_t>(index)];
+    const auto &preset = m_presets[static_cast<size_t>(index)];
     if (!preset.defined) {
         return;
     }

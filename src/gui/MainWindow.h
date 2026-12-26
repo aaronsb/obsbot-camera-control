@@ -1,6 +1,7 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
+#include <array>
 #include <QMainWindow>
 #include <QPushButton>
 #include <QLabel>
@@ -85,6 +86,8 @@ private:
     void updateVirtualCameraAvailability(const QString &devicePath);
     void updateVirtualCameraStreamerState();
     void fitTabToCurrentPage();
+    void updateTrayPresets();
+    void recallPresetFromTray(int index);
 
     // Controller
     CameraController *m_controller;
@@ -147,6 +150,15 @@ private:
     // System tray
     QSystemTrayIcon *m_trayIcon;
     QMenu *m_trayMenu;
+    std::array<QAction *, 3> m_trayPresetActions {};
+
+    // Preset recall from the tray. Hiding the window releases the camera, so a
+    // recall may have to connect first and release the camera again afterwards.
+    int m_pendingTrayPreset {-1};         // waiting for a connection
+    bool m_connectStateApplied {false};   // UI state was pushed after connecting
+    bool m_trayOpenedCamera {false};
+    QTimer *m_trayConnectTimer {nullptr};
+    QTimer *m_trayReleaseTimer {nullptr};
 
     bool m_snapshotToClipboard;
     bool m_isApplyingStyle;

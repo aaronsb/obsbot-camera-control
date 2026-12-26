@@ -16,7 +16,9 @@ depends=(
     'qt6-base'
     'qt6-multimedia'
     'glibc'
-    'gcc-libs'
+    # The two GCC runtime libraries the binaries and libdev.so link against.
+    'libgcc'
+    'libstdc++'
     # package() installs camera.svg into
     # /usr/share/icons/hicolor/scalable/apps, and that hierarchy is owned by
     # hicolor-icon-theme. It happened to be pulled in transitively, which is

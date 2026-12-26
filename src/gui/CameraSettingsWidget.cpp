@@ -140,6 +140,33 @@ CameraSettingsWidget::CameraSettingsWidget(CameraController *controller, QWidget
     imageLayout->addLayout(wbKelvinLayout);
 
     layout->addWidget(imageGroupBox);
+
+    // Power Group (shown only for cameras with an auto sleep timer)
+    m_powerGroupBox = new QGroupBox("Power", this);
+    QVBoxLayout *powerLayout = new QVBoxLayout(m_powerGroupBox);
+    powerLayout->setContentsMargins(16, 16, 16, 16);
+    powerLayout->setSpacing(10);
+
+    QHBoxLayout *autoSleepLayout = new QHBoxLayout();
+    autoSleepLayout->addWidget(new QLabel("Auto sleep:", this));
+    m_autoSleepComboBox = new QComboBox(this);
+    m_autoSleepComboBox->addItem("Off", 0);
+    m_autoSleepComboBox->addItem("30 s", 30);
+    m_autoSleepComboBox->addItem("1 min", 60);
+    m_autoSleepComboBox->addItem("2 min", 120);
+    m_autoSleepComboBox->addItem("5 min", 300);
+    m_autoSleepComboBox->addItem("10 min", 600);
+    m_autoSleepComboBox->setToolTip("Let the camera sleep, with its light off, when no app is using its video.\n"
+                                    "It wakes up as soon as an app opens the camera.\n"
+                                    "The setting is stored on the camera.");
+    connect(m_autoSleepComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &CameraSettingsWidget::onAutoSleepChanged);
+    autoSleepLayout->addWidget(m_autoSleepComboBox);
+    autoSleepLayout->addStretch();
+    powerLayout->addLayout(autoSleepLayout);
+
+    m_powerGroupBox->setVisible(false);
+    layout->addWidget(m_powerGroupBox);
     layout->addStretch();
 }
 
@@ -282,6 +309,13 @@ void CameraSettingsWidget::onWhiteBalanceKelvinChanged(int value)
     m_commandTimer->start(1000);
 }
 
+void CameraSettingsWidget::onAutoSleepChanged(int index)
+{
+    m_userInitiated = true;
+    m_controller->setAutoSleepTime(m_autoSleepComboBox->itemData(index).toInt());
+    m_commandTimer->start(1000);
+}
+
 void CameraSettingsWidget::updateFromState(const CameraController::CameraState &state)
 {
     applyControlRanges();
@@ -314,6 +348,8 @@ void CameraSettingsWidget::updateFromState(const CameraController::CameraState &
             m_faceFocusCheckBox->setChecked(state.faceFocusEnabled);
             m_faceFocusCheckBox->blockSignals(false);
         }
+
+        selectAutoSleep(state.autoSleepSeconds);
 
         // Image controls - DON'T update auto checkboxes from camera state
         // These are UI-only flags (camera doesn't have auto brightness/contrast/saturation)
@@ -424,6 +460,30 @@ void CameraSettingsWidget::updateWhiteBalanceControls(int mode)
 void CameraSettingsWidget::setV4l2Mode(bool v4l2Only)
 {
     m_advancedGroupBox->setVisible(!v4l2Only);
+}
+
+void CameraSettingsWidget::setAutoSleepSupported(bool supported)
+{
+    m_powerGroupBox->setVisible(supported);
+}
+
+void CameraSettingsWidget::selectAutoSleep(int seconds)
+{
+    // The camera reports "off" as 0 or as a negative time.
+    const int value = std::max(seconds, 0);
+    int index = m_autoSleepComboBox->findData(value);
+    if (index < 0) {
+        // A timer set by another app that isn't one of the presets
+        m_autoSleepComboBox->blockSignals(true);
+        m_autoSleepComboBox->addItem(QString("%1 s").arg(value), value);
+        m_autoSleepComboBox->blockSignals(false);
+        index = m_autoSleepComboBox->count() - 1;
+    }
+    if (m_autoSleepComboBox->currentIndex() != index) {
+        m_autoSleepComboBox->blockSignals(true);
+        m_autoSleepComboBox->setCurrentIndex(index);
+        m_autoSleepComboBox->blockSignals(false);
+    }
 }
 
 void CameraSettingsWidget::updateWhiteBalanceKelvinLabel(int value)

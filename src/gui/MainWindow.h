@@ -40,6 +40,7 @@ public:
     ~MainWindow();
 
     bool isStartingMinimized() const;
+    void showAndActivate();
 
 private slots:
     void onCameraSelectorChanged(int index);
